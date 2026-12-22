@@ -1,0 +1,10 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+config/secrets.yaml
+.kitchendash/
+*.ppk
+*.pem
+*.key
