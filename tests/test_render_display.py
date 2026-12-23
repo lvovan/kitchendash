@@ -487,6 +487,49 @@ def test_service_sleeps_until_configured_refresh_instead_of_polling(config, inte
     assert display.return_value.show.call_count == 2
 
 
+def test_service_redraws_immediately_after_clock_moves_backward(config):
+    clock = [datetime(2026, 12, 23, 9, 46, 10, tzinfo=config.timezone).timestamp()]
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock[0], tz)
+
+    stop = threading.Event()
+    state = State()
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        if len(waits) == 1:
+            clock[0] -= 180
+        else:
+            stop.set()
+
+    state.changed = Mock()
+    state.changed.wait.side_effect = wait
+    with (
+        patch("kitchendash.app.Event", return_value=stop),
+        patch("kitchendash.app.State", return_value=state),
+        patch("kitchendash.app.datetime", ClockDateTime),
+        patch("kitchendash.app.time.time", side_effect=lambda: clock[0]),
+        patch("kitchendash.app.time.monotonic", return_value=100),
+        patch("kitchendash.app.signal.signal"),
+        patch("kitchendash.app.Thread"),
+        patch("kitchendash.app.atomic_write"),
+        patch("kitchendash.app.Renderer") as renderer,
+        patch("kitchendash.app.Display") as display,
+    ):
+        display.return_value.keepalive_in.return_value = None
+        _run(config)
+    rendered = [
+        call.args[0].strftime("%H:%M") for call in renderer.return_value.render.call_args_list
+    ]
+    assert rendered == ["09:46", "09:43"]
+    assert waits == [50, 50]
+    assert display.return_value.show.call_count == 2
+
+
 def test_service_keeps_idle_screen_alive_and_reconnects_on_failure(config):
     clock = [datetime(2026, 12, 22, 12, 0, 1, tzinfo=config.timezone).timestamp()]
 

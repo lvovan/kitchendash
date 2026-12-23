@@ -219,6 +219,7 @@ def _run(config: Config, *, output_only=False) -> bool:
     previous = None
     frame = None
     usb_error = False
+    last_timestamp = None
     try:
         while not stop.is_set():
             now = datetime.now(config.timezone)
@@ -240,7 +241,12 @@ def _run(config: Config, *, output_only=False) -> bool:
             # Provider changes prompt a redraw without increasing their polling frequency.
             version = tuple((s.updated, s.error, s.auth_required) for s in states.values())
             identity = (page, photo if page == "photos" else 0, theme, brightness, version)
-            changed = timestamp >= refresh or identity != previous
+            changed = (
+                timestamp >= refresh
+                or (last_timestamp is not None and timestamp < last_timestamp)
+                or identity != previous
+            )
+            last_timestamp = timestamp
             if changed:
                 frame = renderer.render(now, states, page=page, photo=photo)
                 if output_only:
