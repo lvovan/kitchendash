@@ -4,7 +4,7 @@
 
 KitchenDash is a local dashboard for a 800×480 landscape Turing 5" smart screen connected to a Raspberry Pi 3. It is intended for a family of four and presents the next calendar events, time, weather, and optionally photos.
 
-The implementation shall be designed for Pi 3 hardware and Debian 13 "Trixie". This document defines the implementation target; it does not require secrets or credentials in the repository.
+The implementation targets Pi 3 hardware and Debian 13 "Trixie", using Python 3.12+ (Python 3.13 on the Pi). No secrets or credentials belong in the repository.
 
 ## 2. Verified hardware and software
 
@@ -26,35 +26,43 @@ The serial ID and USB ID identify the Rev C family in `turing-smart-screen-pytho
 ## 3. Functional requirements
 
 1. Display 24-hour time and date at readable size.
-2. Display the next three Outlook calendar events:
-   - Include only Today and Tomorrow.
+2. Display up to three Outlook calendar events:
+   - Count ongoing/upcoming events today/tomorrow. With three or more, show only the next three, with a `+` if more remain in that window. With two, show both and only the most recently completed event today if available. With one, show it, the following event through J+3 inclusive if available, and only the most recently completed event today if available.
    - Sort by start time.
    - Prefer all-day events first, then timed events.
-   - Show local time, event title, and a Today/Tomorrow label.
-3. Display current weather for a configured location: short description, temperature, and simple icon.
+   - Completed events are gray with an explicit completed label. If no events remain today/tomorrow, preserve the existing fallback of up to three most recently completed events today.
+   - Show local start/end times, event title, and an explicit day label: Today, Tomorrow, Day after tomorrow, or weekday/date for J+3. All-day events retain an explicit all-day label.
+   - Highlight the ongoing or next timed appointment in red with an explicit status; use the first all-day event only when no timed appointment is selected.
+   - Emphasize active today's events with bold text; tomorrow's other events use normal-weight text. Keep explicit day/status labels so emphasis does not depend on color alone.
+3. Display current weather for a configured location: short description, enlarged icon, blue-to-red temperature coloring, apparent temperature, and a six-hour chart of precipitation probability (%) and amount (mm).
 4. Optionally cycle through a OneDrive photo page.
 5. Future pages may be added and cycled every 15 seconds by default.
 6. English and French labels must be configurable.
+7. Switch themes automatically using sunrise and sunset for the configured location: light from sunrise (inclusive) until sunset, dark from sunset (inclusive) until the next sunrise.
+8. Refresh the displayed image every 60 seconds by default, configurable through `display.refresh_seconds`.
+9. Manage all user-editable settings through one `config.yaml` file, including the Outlook application ID, display, location, polling intervals, photo folder, and power settings.
+10. Keep the Raspberry Pi and dashboard continuously awake while minimizing power use without compromising the clock, USB display, network access, or SSH.
+11. Start the application automatically on every Raspberry Pi boot, without an interactive login, desktop session, or manual command.
 
 ## 4. System design
 
 ```text
 systemd
   └─ kitchendash.service
-       ├─ config/provider.py
-       ├─ graph_client.py
+       ├─ config.py + app.py (scheduled provider workers)
+       ├─ graph.py
        ├─ weather.py
-       ├─ renderer.py
-       └─ display_rev_c.py
+       ├─ render.py
+       └─ display.py (bounded upstream Rev C adapter)
             └─ /dev/ttyACM0
 ```
 
-The service will be a single Python process. It will poll providers on separate intervals and render cached data only when provider state or time changes.
+The service will be a single Python process. It will poll providers on separate intervals and refresh the displayed image from cached data on the configured refresh interval. Provider polling is independent of image refresh, so refreshing the screen does not trigger extra network requests.
 
 | Component | Poll interval | Cache |
 |---|---|---|
-| Clock | 1 second; render at minute or second change | None |
-| Calendar | 5 minutes | 30 minutes of stale fallback |
+| Image and clock | 60 seconds by default (`display.refresh_seconds`) | Latest provider state |
+| Calendar | 60 seconds by default (`polling.calendar_seconds`) | 30 minutes of stale fallback |
 | Weather | 30 minutes | 6 hours of stale fallback |
 | Photos | 30 minutes; display 15 seconds/page | Local resized cache |
 | USB reconnect | On error or serial change | Reopen serial |
@@ -62,6 +70,18 @@ The service will be a single Python process. It will poll providers on separate 
 ## 5. Microsoft Graph authentication
 
 Use an **Entra public-client application** registered for personal Microsoft accounts. The owner performs a one-time device-code sign-in on the Pi. Do not store a client secret.
+
+Setup and sign-in (implementation target):
+
+1. Register an application supporting personal Microsoft accounts, enable public-client/device-code authentication, and configure the delegated permissions below.
+2. Put its Application (client) ID in `outlook.client_id` in the single config file. Use the `consumers` authority for outlook.com personal accounts. The client ID is not a secret; no Outlook password or client secret belongs in this file.
+3. Run the application's sign-in command interactively as the service account, using that same config file. It prints a Microsoft verification URL and a short-lived device code.
+4. Open that URL on a phone or computer, enter the code, sign into the intended outlook.com account, and approve calendar/photo access. No browser is required on the Pi.
+5. MSAL saves token state under the service account, then refreshes it silently during normal operation. If consent is revoked or interaction is required, the dashboard shows a reauthentication-needed state and the owner repeats the sign-in command.
+
+The token cache is generated authentication state, not a second user-editable configuration file. Never copy device codes, passwords, or tokens into `config.yaml`.
+
+**Manual renewal frequency:** no scheduled manual renewal is expected during normal continuous operation. MSAL silently obtains new access tokens using the persisted refresh-token cache and saves replacement refresh tokens. This is not a permanent sign-in guarantee: Microsoft may require interactive sign-in following token expiration or revocation, account security changes, consent removal, prolonged inactivity, or loss of the local cache. The application must surface this state rather than promise a fixed number of days between prompts. See [Microsoft's refresh-token lifetime and revocation documentation](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens).
 
 Required delegated scopes:
 
@@ -76,7 +96,7 @@ Authentication behavior:
 - Use MSAL device-code flow.
 - Store the token cache in `~/.config/kitchendash/msal-cache.bin` with mode `0600`.
 - Make the configuration directory owned by the service account.
-- Never place client IDs, tokens, cache files, or refresh data in git.
+- Never place deployment configuration, tokens, cache files, or refresh data in git. A placeholder client ID may appear in the example configuration.
 - Refresh tokens automatically; show a visible reauthentication-needed state after persistent failure.
 
 Outlook events:
@@ -84,13 +104,13 @@ Outlook events:
 ```http
 GET https://graph.microsoft.com/v1.0/me/calendarView?
   startDateTime={local-day-start-Z}&
-  endDateTime={tomorrow-end-Z}&
+  endDateTime={J+4-local-midnight-Z}&
   $top=50&
   $orderby=start/dateTime&
   $select=subject,start,end,isAllDay
 ```
 
-Use `Prefer: outlook.timezone="Europe/Paris"` and filter to the next 3 events that have not ended. Calendar retrieval can be deleted or replaced without the rest of the service changing.
+Request `Prefer: outlook.timezone="UTC"` and convert each event into the configured local time zone before filtering and labeling its day. The query window is today at local midnight through J+4 at local midnight (exclusive), converted to UTC with daylight-saving changes; one paginated query covers the conditional J+3 extension. Follow all pages before counting/selecting events according to section 3, and recompute selection on redraw and local midnight. Only today's completed events may be displayed. Compare absolute timestamps across repeated DST hours. The fetch interval is a positive integer in `polling.calendar_seconds` (default 60), independent of image refresh, applied automatically after a valid configuration save.
 
 OneDrive photos:
 
@@ -105,34 +125,54 @@ OneDrive photos:
 
 Use Open-Meteo for Paris at a configurable latitude/longitude. No API key is required for the proposed endpoint.
 
-Poll current conditions and today's minimum/maximum at 30-minute intervals. Map WMO weather codes to a short localized label and simple icon (sun, cloud, rain, snow, storm, fog). Cache successful responses and render a stale-data marker after the cache age exceeds six hours.
+Poll current conditions, apparent temperature, today's minimum/maximum, and hourly precipitation probability/amount at 30-minute intervals. Request Celsius, millimeters, and Unix timestamps; convert to the configured time zone with explicit offsets to preserve repeated DST hours. Render the next six forecast timestamps, probability bars and amounts below the hours. Missing measurements use `--`, never zero. Map WMO weather codes to a short localized label and simple enlarged icon (sun, cloud, rain, snow, storm, fog). Cache successful responses and render a stale-data marker after the cache age exceeds six hours.
+
+Interpolate the temperature color from blue (-10°C), through cyan (10°C) and amber (25°C), to red (40°C), clamping outside these endpoints and using a contrast-adjusted light-theme palette. Show small apparent and minimum/maximum temperatures. Do not invent hourly/apparent values for older cached responses; display their unavailability until a successful fetch.
+
+Sunrise and sunset times **must be obtained over the Internet from a free API**, not hard-coded or supplied manually. Use Open-Meteo's free non-commercial Forecast API (no API key) for this family dashboard, requesting daily `sunrise` and `sunset` for the configured location and time zone (`Europe/Paris` by default), including the following day. Retrieve them with the existing weather polling requests and cache the dated results for automatic theme switching during temporary outages. Do not treat cached values from another date as today's sunrise/sunset.
+
+Example request (Paris):
+
+```text
+https://api.open-meteo.com/v1/forecast?latitude=48.8566&longitude=2.3522&daily=sunrise,sunset&timezone=Europe%2FParis&forecast_days=2
+```
+
+Follow the provider's [API documentation](https://open-meteo.com/en/docs) and [free-tier limits and attribution requirements](https://open-meteo.com/en/pricing); no paid subscription is required for this use.
 
 ## 7. Rendering
 
 - Native composition size: 800×480 (width×height).
 - RGB24 or XRGB/BMP as required by the Rev C driver.
 - Pillow for composition and local fonts.
-- Minimum clock height: 140 px; date 30 px; event title 24 px.
+- Match mockup 17 (dark) and 18 (light): 190 px rounded Nunito clock, 25 px date, 23 px event titles, 21 px start/end ranges, enlarged icon and hourly weather chart. Shrink long temperature values or cross-midnight ranges to fit without hiding their values; titles may ellipsize.
 - Text must be tested at 3 m. Reject any mockup whose 24-hour clock is not unambiguously readable.
 - Use high contrast: target WCAG-like text contrast of at least 7:1.
 - Bundle fonts and icon assets locally; no runtime web font dependency.
 - `DPI-aware` sizing is unnecessary because the display is fixed.
 - English and French strings come from a localization dictionary.
+- Select the light or dark theme on startup and reevaluate at least once per minute using the configured location's sunrise/sunset times. Redraw the full page when the theme changes, including while a page remains visible. Respect the configured time zone and daylight-saving changes. Theme selection is independent of the fixed night-brightness schedule.
 
-The service should initially use one complete-page render per minute and a full render for page changes. Partial display updates are optional and depend on confirming ROM revision support (`ROM > 88`) on the physical device.
+The service shall render and send a complete image every `display.refresh_seconds` (default 60). At the default interval, align refreshes to local minute boundaries so the clock changes on time. Page changes and sunrise/sunset theme transitions trigger an additional full refresh without waiting for the periodic interval. Partial display updates are optional and depend on confirming ROM revision support (`ROM > 88`) on the physical device.
 
-## 8. Page model
+## 8. Single-file configuration and page model
+
+All user-editable configuration lives in `~/.config/kitchendash/config.yaml`, loaded with an optional `--config` path override. Do not require additional settings files or environment-variable overrides. Validate the file at startup; report invalid or missing required values explicitly. The running application applies valid configuration saves itself: every 10 seconds, independently of the display refresh, it compares the SHA-256 hash of the file content with the hash of the active configuration. When it differs, the file is validated and the dashboard restarts in-process with the new settings; no systemd watcher units are needed, and this covers atomic replacements, in-place writes, the service and direct CLI sessions alike. Invalid or missing saves are logged once without stopping the running dashboard; a later corrected save retries. Machine-wide `power` settings require rerunning the administrator installer and, for boot settings, a reboot. Token state and downloaded caches remain separate generated files with restricted permissions. An empty Outlook application ID is an explicit setup-needed state, not permission to display sample events. `config.example.yaml` is the authoritative complete configuration template.
+
+Set `display.reverse: true` to rotate the entire USB image by 180 degrees for an upside-down mount; default `false` is normal landscape. Reuse the driver's reverse-landscape orientation, with no second renderer rotation. All pages remain logically 800×480 and cached PNGs retain their normal orientation. This setting is applied by the automatic in-process restart after a valid save.
 
 ```yaml
 display:
   width: 800
   height: 480
   port: /dev/ttyACM0
+  refresh_seconds: 60
   cycle_seconds: 15
+  theme: auto  # Light between sunrise and sunset; dark otherwise.
   brightness: 80
   night_brightness: 25
   night_start: "22:00"
   night_end: "07:00"
+  reverse: false  # true rotates the USB image 180 degrees for an upside-down mount.
 
 pages:
   - family
@@ -144,28 +184,56 @@ location:
   name: "Paris"
   latitude: 48.8566
   longitude: 2.3522
-calendar:
-  today_count: 3
+  timezone: "Europe/Paris"
+outlook:
+  client_id: "YOUR_APPLICATION_CLIENT_ID"
+  authority: "https://login.microsoftonline.com/consumers"
+polling:
+  calendar_seconds: 60
+  weather_seconds: 1800
+  photos_seconds: 1800
 photos:
   enabled: true
   folder_path: "Pictures/KitchenDash"
+power:
+  prevent_sleep: true
+  headless: true
+  disable_unused_hdmi: true
+  disable_unused_bluetooth: true
 ```
 
 A 15-second cycle is configurable. Avoid cycling while the photo download or data refresh is in progress; keep the last complete frame until a new frame is ready.
 
+`display.refresh_seconds` and all polling intervals must be positive integers. The 60-second default refresh remains active even when the page does not change; the carousel has its own independent interval.
+
 ## 9. Deployment
 
-Later implementation will:
+The administrator installation (`deploy/install-system.sh`) will:
 
 1. Install packages into a project-local venv.
 2. Pin application dependencies and the display-driver revision.
 3. Add `70-kitchendash.rules` granting the service account access to `ttyACM0`.
-4. Install `kitchendash.service` as a systemd unit.
-5. Start the service on boot and configure restart-with-backoff.
+4. Install `kitchendash.service` as a systemd unit (removing the obsolete `kitchendash-config.path` watcher units from older installations).
+5. Enable the service for `multi-user.target` so it starts automatically on every boot under the dedicated service account, using the single configuration file and persisted token cache. Configure restart-with-backoff for application failures.
 6. Disable graphical login or leave it disabled; the dashboard does not require X11.
 7. Redirect logs to journald and restrict configuration/token permissions.
 
-No mutation is included in this planning phase. The current Pi was only read via SSH.
+Boot must not depend on network availability or the USB screen being immediately ready: start the clock/offline state and retry provider/display connections as they become available. An existing valid token cache must allow unattended startup; if interactive authentication is required, show the reauthentication-needed state rather than blocking startup on an input prompt.
+
+An unprivileged alternative (`deploy/install-user.sh`) installs a systemd user service enabled for `default.target` with `loginctl enable-linger`, also starting on boot without login. `--units-only` updates this unit on an existing installation without reinstalling dependencies. It uses the existing account's `dialout` permissions and cannot apply administrator-only OS power policies. Never run both installation modes against the same display.
+
+Acceptance: after initial setup and authentication, reboot the Pi and verify that the enabled systemd service becomes active and the dashboard appears without a user login or manual start. Repeat with delayed network/USB availability and confirm automatic recovery.
+
+### Always-on, low-power operation
+
+- Prevent system suspend, hibernation, and idle sleep; keep the USB screen awake and use dimming rather than blanking it. Configure systemd sleep/idle policy during setup so the guarantee survives reboot.
+- Run headless without a desktop session, compositor, or browser. Disable unused HDMI output and Bluetooth only when enabled in the single configuration file and confirmed unnecessary on this host.
+- Retain Wi-Fi, SSH, time synchronization, and USB display power. Do not enable USB autosuspend for the screen or any power-saving change that interrupts these functions.
+- Retain the operating system's supported dynamic CPU frequency scaling rather than forcing maximum performance or overclocking. Use scheduled waits rather than busy polling, reuse cached provider data, and avoid animations or per-second rendering.
+- Use the brightness/night-brightness settings to reduce screen power without changing the sunrise/sunset theme policy.
+- Before implementation is accepted, check overnight uptime, SSH reachability, continuous display updates, and absence of suspend/USB disconnects. Measure idle power with the actual USB screen attached and verify no undervoltage/throttling; do not claim a wattage target without measurement.
+
+Deployment and operating instructions are in `README.md`. Configuration and token caches are deliberately not included in the repository.
 
 ## 10. Failure behavior
 
@@ -201,4 +269,4 @@ The service will not contain or transmit the PuTTY private key. The key is used 
 
 ## 13. Mockup acceptance
 
-Ten PNG mockups at exactly 800×480 are provided in `/mockups`. The PNGs are design reference only. The implementation should preserve the visual hierarchy and accessibility tested in them.
+PNG mockups at exactly 800×480 are provided in `/mockups`. Mockup 11 uses bold Today events and normal-weight Tomorrow events; mockups 12–16 explore additional emphasis through borders, space, grouping, a timeline, and a filled card. The PNGs are design references, not proof of physical-distance readability. The implementation should preserve their visual hierarchy and undergo the physical readability check above.

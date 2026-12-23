@@ -1,0 +1,104 @@
+@font-face {
+  font-family: Nunito;
+  src: url("assets/Nunito.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 1000;
+  font-display: block;
+}
+.family-refresh {
+  --surface: #15243a;
+  --muted: #b6c4d7;
+  --past: #8796ad;
+  --line: #33435a;
+  --next: #ff9a9f;
+  --next-bg: #35212e;
+  --rain: #83caff;
+  --temperature: #63cbef;
+  font-family: Nunito, "Segoe UI", sans-serif;
+}
+.family-refresh.day {
+  --bg: #edf3f7;
+  --text: #192b3e;
+  --surface: #ffffff;
+  --muted: #485c73;
+  --past: #687889;
+  --line: #c1ceda;
+  --next: #b9253a;
+  --next-bg: #fff0f1;
+  --rain: #206fa8;
+  background: #edf3f7;
+  color: var(--text);
+}
+.family-refresh .hero { inset: 20px 24px 158px; }
+.family-refresh .time-block .clock {
+  font-family: Nunito, sans-serif;
+  font-size: 190px;
+  line-height: 1;
+  font-weight: 900;
+  letter-spacing: -9px;
+}
+.family-refresh .time-block .date { margin-top: 6px; font-size: 25px; }
+.family-refresh .weather-block {
+  display: block;
+  padding-left: 18px;
+  border-color: var(--line);
+}
+.weather-location { font-size: 16px; font-weight: 700; line-height: 20px; color: var(--muted); }
+.weather-current { display: flex; align-items: center; justify-content: space-between; height: 92px; }
+.large-weather-icon { width: 96px; height: 92px; flex: 0 0 96px; }
+.family-refresh .weather-block .temp {
+  font-family: Nunito, sans-serif;
+  font-size: 89px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -5px;
+  color: var(--temperature);
+}
+.feels-like { font-size: 17px; line-height: 22px; color: var(--muted); }
+.feels-like strong { color: var(--text); font-weight: 700; }
+.temperature-scale {
+  position: relative;
+  height: 4px;
+  margin: 8px 3px 8px 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #72b6ff, #54cce8 40%, #f3bd63 70%, #ff767d);
+}
+.temperature-scale::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: var(--temperature-position, 34%);
+  width: 3px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--text);
+}
+.rain { margin: 0; }
+.rain figcaption { font-size: 13px; line-height: 18px; font-weight: 700; color: var(--muted); }
+.rain-chart { display: block; width: 100%; height: 116px; overflow: visible; }
+.rain-chart text { font-family: Nunito, sans-serif; text-anchor: middle; font-weight: 700; }
+.rain-chart .risk { font-size: 13px; fill: var(--rain); }
+.rain-chart .hour { font-size: 13px; fill: var(--muted); }
+.rain-chart .amount { font-size: 14px; fill: var(--text); }
+.rain-chart .rain-bar { fill: var(--rain); opacity: .8; }
+.rain-chart .grid-line { stroke: var(--line); stroke-width: 1; }
+.family-refresh .agenda { height: 118px; bottom: 24px; background: var(--surface); border-color: var(--line); }
+.family-refresh .agenda-item { padding: 11px 16px; }
+.family-refresh .agenda-item + .agenda-item { border-color: var(--line); }
+.event-status { font-size: 14px; line-height: 20px; color: var(--muted); white-space: nowrap; }
+.family-refresh .agenda .event-title {
+  margin-top: 3px;
+  font-size: 23px;
+  line-height: 31px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.event-range { font-size: 21px; line-height: 30px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.family-refresh .agenda-item.past { color: var(--past); }
+.past .event-status, .past .event-range { color: var(--past); }
+.family-refresh .agenda-item.past .event-title { font-weight: 500; }
+.family-refresh .agenda-item.next { background: var(--next-bg); box-shadow: inset 0 3px var(--next); }
+.next .event-status, .next .event-title, .next .event-range { color: var(--next); font-weight: 800; }
+.future .event-title { font-weight: 500; }
+.mockup-note { position: absolute; left: 26px; bottom: 3px; font-size: 11px; color: var(--muted); }

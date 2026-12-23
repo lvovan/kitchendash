@@ -1,0 +1,43 @@
+# Copy this one file to ~/.config/kitchendash/config.yaml. No secrets belong here.
+# The installed systemd service automatically restarts after valid configuration saves.
+display:
+  width: 800
+  height: 480
+  port: AUTO
+  refresh_seconds: 60
+  cycle_seconds: 15
+  theme: auto
+  brightness: 80
+  night_brightness: 25
+  night_start: "22:00"
+  night_end: "07:00"
+  reverse: false  # Set true to rotate the entire USB screen image 180 degrees (upside-down mount).
+
+# Add weather_detail and/or photos to enable the 15-second carousel.
+pages: [family]
+locale: en
+location:
+  name: Paris
+  latitude: 48.8566
+  longitude: 2.3522
+  timezone: Europe/Paris
+outlook:
+  client_id: ""  # Your personal-account public-client app's Application ID.
+  authority: https://login.microsoftonline.com/consumers
+polling:
+  calendar_seconds: 60  # Graph fetch interval; independent of display.refresh_seconds.
+  weather_seconds: 1800
+  photos_seconds: 1800
+photos:
+  enabled: true
+  folder_path: Pictures/KitchenDash
+  folder_id: ""
+  max_items: 24
+  cache_mb: 64
+storage:
+  state_dir: ~/.local/state/kitchendash
+power:
+  prevent_sleep: true
+  headless: true
+  disable_unused_hdmi: true
+  disable_unused_bluetooth: true

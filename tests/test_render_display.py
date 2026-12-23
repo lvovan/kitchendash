@@ -1,0 +1,376 @@
+import threading
+import time
+from dataclasses import replace
+from datetime import datetime
+from unittest.mock import Mock, patch
+
+import pytest
+from PIL import Image
+
+from kitchendash import app
+from kitchendash.app import _run, brightness_at, next_refresh
+from kitchendash.config import Display as DisplayConfig
+from kitchendash.config import Outlook, Polling, load_config
+from kitchendash.display import BoundedRevC, Display, Orientation
+from kitchendash.render import PALETTES, Renderer, temperature_color
+from kitchendash.state import ProviderError, ProviderState, State
+
+
+def data(config):
+    now = datetime(2026, 12, 22, 17, 19, tzinfo=config.timezone)
+    state = State()
+    state.providers["calendar"] = ProviderState(
+        data={
+            "events": [
+                {
+                    "title": "Family dinner",
+                    "start": "2026-12-22T18:30:00+01:00",
+                    "end": "2026-12-22T19:30:00+01:00",
+                    "all_day": False,
+                },
+                {
+                    "title": "School drop-off",
+                    "start": "2026-12-23T08:00:00+01:00",
+                    "end": "2026-12-23T09:00:00+01:00",
+                    "all_day": False,
+                },
+            ]
+        },
+        updated=now,
+    )
+    return now, state
+
+
+@pytest.mark.parametrize("locale", ["en", "fr"])
+def test_today_bold_tomorrow_normal_and_long_titles_fit(config, locale):
+    config = replace(config, locale=locale)
+    now, state = data(config)
+    renderer = Renderer(config)
+    with patch("kitchendash.render.text") as draw_text:
+        renderer.render(now, state.snapshot())
+    calls = {call.args[2]: call.kwargs for call in draw_text.call_args_list}
+    assert calls["Family dinner"]["bold"] is True
+    assert calls["School drop-off"]["bold"] is False
+    assert calls["School drop-off"]["width"] == 216
+
+
+def test_no_auth_is_not_presented_as_empty_calendar(config):
+    now, state = data(config)
+    state.providers["calendar"] = ProviderState()
+    state.failure("calendar", ProviderError("setup required", auth=True))
+    with patch("kitchendash.render.text") as draw_text:
+        Renderer(config).render(now, state.snapshot())
+    values = [call.args[2] for call in draw_text.call_args_list]
+    assert "Set outlook.client_id, then run sign-in" in values
+    assert "No more events today or tomorrow" not in values
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_enriched_agenda_status_colors_and_start_end_ranges(config, theme):
+    config = replace(config, display=DisplayConfig(theme=theme), locale="fr")
+    now, state = data(config)
+    state.providers["calendar"].data["events"].insert(
+        0,
+        {
+            "title": "Finished",
+            "start": "2026-12-22T15:00:00+01:00",
+            "end": "2026-12-22T16:00:00+01:00",
+            "all_day": False,
+        },
+    )
+    with patch("kitchendash.render.text") as draw_text:
+        Renderer(config).render(now, state.snapshot())
+    calls = {call.args[2]: call for call in draw_text.call_args_list}
+    assert calls["Finished"].args[4] == PALETTES[theme]["past"]
+    assert calls["Family dinner"].args[4] == PALETTES[theme]["next"]
+    assert not calls["Finished"].kwargs["bold"]
+    assert "Aujourd'hui · Terminé" in calls
+    assert "Aujourd'hui · Prochain" in calls
+    assert "15:00 – 16:00" in calls
+    assert "18:30 – 19:30" in calls
+    assert "08:00 – 09:00" in calls
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("count", [3, 4])
+def test_more_indicator_is_drawn_only_when_near_events_are_hidden(config, theme, count):
+    config = replace(config, display=DisplayConfig(theme=theme))
+    now, state = data(config)
+    state.providers["calendar"].data["events"] = [
+        {
+            "title": f"Event {i}",
+            "start": f"2026-12-23T{8 + i:02d}:00:00+01:00",
+            "end": f"2026-12-23T{9 + i:02d}:00:00+01:00",
+            "all_day": False,
+        }
+        for i in range(count)
+    ]
+    with patch("kitchendash.render.text") as draw_text:
+        Renderer(config).render(now, state.snapshot())
+    values = [call.args[2] for call in draw_text.call_args_list]
+    assert values.count("+") == (1 if count > 3 else 0)
+    assert "Event 3" not in values
+
+
+@pytest.mark.parametrize(
+    "locale,day,expected",
+    [
+        ("fr", 24, "Après-demain"),
+        ("fr", 25, "Vendredi 25/12"),
+        ("en", 24, "Day after tomorrow"),
+        ("en", 25, "Friday 12/25"),
+    ],
+)
+def test_extended_agenda_event_is_never_mislabeled_as_tomorrow(config, locale, day, expected):
+    config = replace(config, locale=locale)
+    now, state = data(config)
+    state.providers["calendar"].data["events"] = [
+        state.providers["calendar"].data["events"][0],
+        {
+            "title": "Following",
+            "start": f"2026-12-{day}T08:00:00+01:00",
+            "end": f"2026-12-{day}T09:00:00+01:00",
+            "all_day": False,
+        },
+    ]
+    with patch("kitchendash.render.text") as draw_text:
+        Renderer(config).render(now, state.snapshot())
+    values = [call.args[2] for call in draw_text.call_args_list]
+    assert expected in values
+    assert "Following" in values
+    assert "Demain" not in values
+    assert "Tomorrow" not in values
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_hourly_plot_and_apparent_temperature_render_nulls_without_inventing_zero(config, theme):
+    config = replace(config, display=DisplayConfig(theme=theme), locale="fr")
+    now, state = data(config)
+    state.providers["weather"] = ProviderState(
+        data={
+            "temperature": 7,
+            "apparent_temperature": 4,
+            "code": 2,
+            "days": {},
+            "hourly": [
+                {"time": "2026-12-22T18:00:00+01:00", "probability": 65, "precipitation": 0.8},
+                {"time": "2026-12-22T19:00:00+01:00", "probability": None, "precipitation": None},
+            ],
+        },
+        updated=now,
+    )
+    with patch("kitchendash.render.text") as draw_text:
+        Renderer(config).render(now, state.snapshot())
+    values = [call.args[2] for call in draw_text.call_args_list]
+    assert "Ressenti 4°" in values
+    assert "65%" in values
+    assert "0,8" in values
+    assert values.count("--") == 2
+    assert "0,0" not in values
+    assert "18h" in values
+
+
+@pytest.mark.parametrize("light", [False, True])
+def test_temperature_palette_interpolates_and_clamps(light):
+    cold = temperature_color(-10, light)
+    hot = temperature_color(40, light)
+    assert cold[2] > cold[0]
+    assert hot[0] > hot[2]
+    assert temperature_color(-100, light) == cold
+    assert temperature_color(100, light) == hot
+    assert temperature_color(0, light) != cold
+    assert temperature_color(0, light) != hot
+
+
+def test_calendar_worker_uses_configured_interval_independently_of_screen_refresh(config):
+    config = replace(
+        config,
+        polling=Polling(calendar_seconds=137),
+        outlook=Outlook(client_id="11111111-1111-1111-1111-111111111111"),
+    )
+    stop = Mock()
+    stop.is_set.return_value = True
+    with (
+        patch("kitchendash.app.Event", return_value=stop),
+        patch("kitchendash.app.signal.signal"),
+        patch("kitchendash.app.Graph"),
+        patch("kitchendash.app.Thread") as thread,
+    ):
+        _run(config, output_only=True)
+    intervals = {call.kwargs["args"][0]: call.kwargs["args"][2] for call in thread.call_args_list}
+    assert intervals["calendar"] == 137
+    assert intervals["weather"] == 1800
+    assert config.display.refresh_seconds == 60
+
+
+def test_config_change_is_detected_without_waiting_for_display_refresh(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("display: {refresh_seconds: 3600}\nstorage: {state_dir: state}\n")
+    config = load_config(path)
+    edit = threading.Timer(
+        0.5,
+        path.write_text,
+        ("display: {refresh_seconds: 60}\nstorage: {state_dir: state}\n",),
+    )
+    edit.start()
+    started = time.monotonic()
+    with (
+        patch("kitchendash.app.CONFIG_CHECK_SECONDS", 0.2),
+        patch("kitchendash.app.signal.signal"),
+        patch("kitchendash.app.Thread", return_value=Mock(is_alive=Mock(return_value=False))),
+        patch("kitchendash.app.Renderer"),
+        patch("kitchendash.app.atomic_write"),
+    ):
+        assert _run(config, output_only=True) is True
+    assert time.monotonic() - started < 5
+
+
+def test_stop_request_during_reload_is_not_forgotten(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("display: {refresh_seconds: 3600}\nstorage: {state_dir: state}\n")
+    config = load_config(path)
+
+    def edit_then_stop():
+        path.write_text("display: {refresh_seconds: 60}\nstorage: {state_dir: state}\n")
+        app.terminated.set()
+
+    threading.Timer(0.3, edit_then_stop).start()
+    try:
+        with (
+            patch("kitchendash.app.CONFIG_CHECK_SECONDS", 0.2),
+            patch("kitchendash.app.signal.signal"),
+            patch("kitchendash.app.Thread", return_value=Mock(is_alive=Mock(return_value=False))),
+            patch("kitchendash.app.Renderer"),
+            patch("kitchendash.app.atomic_write"),
+        ):
+            assert _run(config, output_only=True) is False
+            assert _run(config, output_only=True) is False
+    finally:
+        app.terminated.clear()
+
+
+@pytest.mark.parametrize("sunrise", ["2026-12-22T08:12:00+01:00", "2026-12-22T08:12"])
+def test_weather_detail_formats_solar_clock_time_not_timezone_suffix(config, sunrise):
+    now, state = data(config)
+    state.providers["weather"] = ProviderState(
+        data={
+            "temperature": 7,
+            "code": 2,
+            "days": {
+                now.date().isoformat(): {"min": 4, "max": 9, "sunrise": sunrise, "sunset": None}
+            },
+        },
+        updated=now,
+    )
+    with patch("kitchendash.render.text") as draw_text:
+        Renderer(config).render(now, state.snapshot(), page="weather_detail")
+    values = [call.args[2] for call in draw_text.call_args_list]
+    assert "08:12" in values
+    assert "--:--" in values
+    assert "01:00" not in values
+
+
+def test_minute_refresh_and_configured_interval():
+    assert next_refresh(119.8, 60) == 120
+    assert next_refresh(120, 60) == 180
+    assert next_refresh(121, 30) == 150
+
+
+def test_night_brightness_wraps_midnight(config):
+    assert brightness_at(config, datetime(2026, 12, 22, 22, 0)) == 25
+    assert brightness_at(config, datetime(2026, 12, 23, 6, 59)) == 25
+    assert brightness_at(config, datetime(2026, 12, 23, 7, 0)) == 80
+
+
+def test_usb_failure_reinitializes_before_next_frame(config):
+    device = Mock()
+    device.DisplayPILImage.side_effect = [OSError("unplugged"), None]
+    with patch("kitchendash.display.BoundedRevC", return_value=device) as driver:
+        display = Display(config)
+        with pytest.raises(OSError):
+            display.show(Mock(), 80)
+        assert display.device is None
+        display.show(Mock(), 80)
+    assert driver.call_count == 2
+    assert device.SetOrientation.call_count == 2
+    assert device.SetBrightness.call_count == 2
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_upside_down_config_selects_correct_usb_orientation(config, reverse):
+    config = replace(config, display=DisplayConfig(reverse=reverse))
+    device = Mock()
+    image = Image.new("RGB", (800, 480))
+    with patch("kitchendash.display.BoundedRevC", return_value=device):
+        display = Display(config)
+        display.show(image, 80)
+    expected = Orientation.REVERSE_LANDSCAPE if reverse else Orientation.LANDSCAPE
+    device.SetOrientation.assert_called_once_with(expected)
+    device.DisplayPILImage.assert_called_once_with(image)
+
+
+def test_rev_c_reversed_payload_is_exactly_180_degree_rotation():
+    from library.lcd.lcd_comm_rev_c import SubRevision
+
+    device = object.__new__(BoundedRevC)
+    device.lcd_serial = None
+    device.sub_revision = SubRevision.REV_5INCH
+    image = Image.new("RGB", (800, 480), "black")
+    image.putpixel((0, 0), (255, 0, 0))
+    image.putpixel((799, 479), (0, 0, 255))
+    device.orientation = Orientation.LANDSCAPE
+    expected = device._generate_full_image(image.transpose(Image.Transpose.ROTATE_180))
+    normal = device._generate_full_image(image)
+    device.orientation = Orientation.REVERSE_LANDSCAPE
+    assert device._generate_full_image(image) == expected
+    assert expected != normal
+
+
+@pytest.mark.parametrize("page", ["family", "weather_detail", "photos"])
+def test_pages_render_without_network_or_auth(config, page):
+    now, state = data(config)
+    image = Renderer(config).render(now, state.snapshot(), page=page)
+    assert image.size == (800, 480)
+    assert image.mode == "RGB"
+
+
+@pytest.mark.parametrize("interval", [30, 60])
+def test_service_sleeps_until_configured_refresh_instead_of_polling(config, interval):
+    config = replace(config, display=DisplayConfig(refresh_seconds=interval))
+    clock = [datetime(2026, 12, 22, 12, 0, tzinfo=config.timezone).timestamp()]
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock[0], tz)
+
+    from threading import Event
+
+    stop = Event()
+    state = State()
+    delays = []
+
+    def wait(seconds):
+        delays.append(seconds)
+        clock[0] += seconds
+        if len(delays) == 2:
+            stop.set()
+
+    state.changed = Mock()
+    state.changed.wait.side_effect = wait
+    with (
+        patch("kitchendash.app.Event", return_value=stop),
+        patch("kitchendash.app.State", return_value=state),
+        patch("kitchendash.app.datetime", ClockDateTime),
+        patch("kitchendash.app.time.time", side_effect=lambda: clock[0]),
+        patch("kitchendash.app.time.monotonic", side_effect=lambda: clock[0]),
+        patch("kitchendash.app.signal.signal"),
+        patch("kitchendash.app.Thread"),
+        patch("kitchendash.app.atomic_write"),
+        patch("kitchendash.app.Renderer") as renderer,
+        patch("kitchendash.app.Display") as display,
+    ):
+        _run(config)
+    assert delays == [interval, interval]
+    assert renderer.return_value.render.call_count == 2
+    assert display.return_value.show.call_count == 2

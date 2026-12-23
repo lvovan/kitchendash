@@ -1,0 +1,18 @@
+# Runtime dependencies pinned from the verified development environment.
+# PyPI wheels are selected per platform (Windows development / aarch64 Pi).
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==51.0.1
+filelock==3.32.7
+idna==3.22
+msal==1.40.0
+numpy==2.5.5
+pillow==12.3.0
+pycparser==3.12
+pyjwt==2.15.1
+pyserial==3.5
+pyyaml==6.0.5
+requests==2.34.2
+tzdata==2026.6
+urllib3==2.8.1

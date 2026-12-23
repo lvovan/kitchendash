@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>KitchenDash - Agenda et météo enrichis</title>
+<link rel="stylesheet" href="mockups.css">
+<link rel="stylesheet" href="clock-weather.css">
+<link rel="stylesheet" href="family-weather.css">
+<script src="family-weather.js" defer></script>
+</head>
+<body>
+<main class="screen family-refresh dark" data-temperature="7">
+  <section class="hero" aria-label="Horloge et météo">
+    <div class="time-block">
+      <div class="clock">17:19</div>
+      <div class="date">Mardi 22 décembre 2026</div>
+    </div>
+    <div class="weather-block" aria-label="Météo à Paris">
+      <div class="weather-location">Paris · Éclaircies</div>
+      <div class="weather-current">
+        <svg class="large-weather-icon" viewBox="0 0 100 96" role="img" aria-label="Éclaircies et averses">
+          <g stroke="#f6c971" stroke-width="4" stroke-linecap="round">
+            <path d="M37 9v7m0 43v7M9 37h7m43 0h7M17 17l5 5m30 30 5 5M17 57l5-5m30-30 5-5"/>
+          </g>
+          <circle cx="37" cy="37" r="18" fill="#f6c971"/>
+          <path d="M27 67a14 14 0 0 1-1-28 22 22 0 0 1 40-6 17 17 0 1 1 6 34Z" fill="#c2d7ee"/>
+          <g stroke="#83caff" stroke-width="4" stroke-linecap="round"><path d="m38 77-4 8m20-8-4 8m20-8-4 8"/></g>
+        </svg>
+        <div class="temp" aria-label="7 degrés Celsius">7°</div>
+      </div>
+      <div class="feels-like">Ressenti <strong>4°</strong> · min 4° / max 9°</div>
+      <div class="temperature-scale" role="img" aria-label="Échelle thermique du bleu à moins 10 degrés au rouge à 40 degrés, curseur à 7 degrés"></div>
+      <figure class="rain">
+        <figcaption>Pluie : risque (%) / quantité (mm)</figcaption>
+        <svg class="rain-chart" viewBox="0 0 216 116" role="img" aria-label="18 h : 20 %, 0,0 mm ; 19 h : 30 %, 0,2 mm ; 20 h : 65 %, 0,8 mm ; 21 h : 80 %, 1,6 mm ; 22 h : 55 %, 0,7 mm ; 23 h : 25 %, 0,1 mm">
+          <path class="grid-line" d="M0 64H216M0 42H216" stroke-dasharray="2 4"/>
+          <g><text class="risk" x="18" y="13">20%</text><rect class="rain-bar" x="9" y="55.2" width="18" height="8.8" rx="3"/><text class="hour" x="18" y="83">18h</text><text class="amount" x="18" y="106">0,0</text></g>
+          <g><text class="risk" x="54" y="13">30%</text><rect class="rain-bar" x="45" y="50.8" width="18" height="13.2" rx="3"/><text class="hour" x="54" y="83">19h</text><text class="amount" x="54" y="106">0,2</text></g>
+          <g><text class="risk" x="90" y="13">65%</text><rect class="rain-bar" x="81" y="35.4" width="18" height="28.6" rx="3"/><text class="hour" x="90" y="83">20h</text><text class="amount" x="90" y="106">0,8</text></g>
+          <g><text class="risk" x="126" y="13">80%</text><rect class="rain-bar" x="117" y="28.8" width="18" height="35.2" rx="3"/><text class="hour" x="126" y="83">21h</text><text class="amount" x="126" y="106">1,6</text></g>
+          <g><text class="risk" x="162" y="13">55%</text><rect class="rain-bar" x="153" y="39.8" width="18" height="24.2" rx="3"/><text class="hour" x="162" y="83">22h</text><text class="amount" x="162" y="106">0,7</text></g>
+          <g><text class="risk" x="198" y="13">25%</text><rect class="rain-bar" x="189" y="53" width="18" height="11" rx="3"/><text class="hour" x="198" y="83">23h</text><text class="amount" x="198" y="106">0,1</text></g>
+        </svg>
+      </figure>
+    </div>
+  </section>
+  <section class="panel agenda" aria-label="Agenda : passé, prochain rendez-vous, puis demain">
+    <article class="agenda-item past">
+      <div class="event-status">Aujourd'hui · Terminé</div>
+      <div class="event-title">Course en famille</div>
+      <div class="event-range">15:00 – 16:00</div>
+    </article>
+    <article class="agenda-item next">
+      <div class="event-status">Aujourd'hui · Prochain</div>
+      <div class="event-title">Dîner en famille</div>
+      <div class="event-range">18:30 – 19:15</div>
+    </article>
+    <article class="agenda-item future">
+      <div class="event-status">Demain</div>
+      <div class="event-title">Départ pour l'école</div>
+      <div class="event-range">08:00 – 08:30</div>
+    </article>
+  </section>
+  <div class="mockup-note">Maquette · données fictives · pluie prévue par heure en mm sous les horaires</div>
+</main>
+</body>
+</html>

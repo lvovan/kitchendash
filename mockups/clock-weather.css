@@ -1,0 +1,38 @@
+.hero { position: absolute; inset: 24px 24px 166px; display: grid; grid-template-columns: 2fr 1fr; align-items: center; }
+.time-block { min-width: 0; text-align: center; }
+.time-block .clock { font-size: 180px; letter-spacing: -10px; font-variant-numeric: tabular-nums; }
+.time-block .date { margin-top: 24px; font-size: 25px; }
+.weather-block { height: 100%; border-left: 1px solid rgba(255,255,255,.12); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.weather-block .temp { font-size: 116px; letter-spacing: -5px; }
+.weather-block .condition { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 21px; }
+.weather-block .weather-icon { width: 42px; height: 42px; font-size: 36px; }
+.weather-range { margin-top: 6px; color: var(--muted); font-size: 19px; }
+.agenda { position: absolute; left: 24px; right: 24px; bottom: 30px; height: 118px; display: grid; grid-template-columns: repeat(3, 1fr); }
+.agenda-item { min-width: 0; padding: 18px; }
+.agenda-item + .agenda-item { border-left: 1px solid rgba(255,255,255,.09); }
+.agenda .event-title { margin-top: 10px; }
+.agenda .today .event-time, .agenda .today .event-title { font-weight: 800; }
+.agenda .tomorrow .event-time, .agenda .tomorrow .event-title { font-weight: 400; }
+.agenda .tomorrow .event-time { color: var(--muted); }
+.day-label { font-size: 14px; letter-spacing: 1px; text-transform: uppercase; }
+.accent-border .today { border-left: 5px solid var(--accent); border-radius: 20px 0 0 20px; background: rgba(101,212,177,.08); padding-left: 13px; }
+.accent-border .today .day-label { padding: 3px 6px; border-radius: 5px; background: var(--accent); color: var(--bg); }
+.spotlight { grid-template-columns: 1.4fr 1fr 1fr; }
+.spotlight .today { background: rgba(101,212,177,.08); border-radius: 20px 0 0 20px; }
+.spotlight .today .event-title { font-size: 30px; margin-top: 6px; }
+.spotlight .tomorrow .event-title { font-size: 21px; }
+.grouped { grid-template-columns: 1fr 1.2fr; }
+.grouped .today .event-title { font-size: 28px; }
+.tomorrow-group { border-left: 1px solid rgba(255,255,255,.12); padding: 10px 18px; }
+.tomorrow-group > .day-label { color: var(--muted); }
+.tomorrow-row { display: flex; gap: 16px; align-items: baseline; margin-top: 6px; }
+.tomorrow-row .event-time { font-size: 19px; }
+.tomorrow-row .event-title { font-size: 22px; margin-top: 0; }
+.timeline .agenda-item { position: relative; padding-top: 30px; border-left: 0; }
+.timeline .agenda-item::before { content: ''; position: absolute; left: 18px; right: -18px; top: 17px; height: 2px; background: #61758f; }
+.timeline .agenda-item:last-child::before { right: 18px; }
+.timeline .agenda-item::after { content: ''; position: absolute; left: 18px; top: 12px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #aebbd0; background: var(--panel); }
+.timeline .today::after { width: 14px; height: 14px; top: 10px; background: var(--accent); border-color: var(--accent); }
+.timeline .event-title { margin-top: 7px; }
+.filled .today { background: var(--accent); border-radius: 20px 0 0 20px; color: var(--bg); }
+.filled .today .event-time { color: #12392e; }
