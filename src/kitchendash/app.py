@@ -14,6 +14,7 @@ from filelock import FileLock
 from .config import Config, ConfigError, config_digest, load_config
 from .display import Display
 from .graph import Graph, fetch_calendar, fetch_photos
+from .indoor import IndoorSource
 from .render import Renderer
 from .state import ProviderError, State, atomic_write
 from .weather import automatic_theme, fetch_weather
@@ -190,6 +191,9 @@ def _run(config: Config, *, output_only=False) -> bool:
                     config.polling.photos_seconds,
                 )
             )
+    if config.indoor.enabled:
+        indoor = IndoorSource(config)
+        tasks.append(("indoor", indoor.fetch, config.polling.indoor_seconds))
     for name, callback, interval in tasks:
         thread = Thread(
             target=worker,
@@ -239,7 +243,9 @@ def _run(config: Config, *, output_only=False) -> bool:
             theme = automatic_theme(config, states["weather"].data, now)
             brightness = brightness_at(config, now, states["weather"].data)
             # Provider changes prompt a redraw without increasing their polling frequency.
-            version = tuple((s.updated, s.error, s.auth_required) for s in states.values())
+            version = tuple(
+                (s.updated, s.error, s.auth_required, s.failures) for s in states.values()
+            )
             identity = (page, photo if page == "photos" else 0, theme, brightness, version)
             changed = (
                 timestamp >= refresh

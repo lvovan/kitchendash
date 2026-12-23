@@ -53,6 +53,8 @@ WORDS = {
         "rain_chart": "Rain: chance (%) / amount (mm)",
         "rain_unavailable": "Hourly rain unavailable",
         "weather_credit": "Weather: Open-Meteo (CC BY 4.0)",
+        "indoor": "Indoor",
+        "percent": "{:.0f}%",
     },
     "fr": {
         "today": "Aujourd'hui",
@@ -92,6 +94,8 @@ WORDS = {
         "rain_chart": "Pluie : risque (%) / quantité (mm)",
         "rain_unavailable": "Pluie horaire indisponible",
         "weather_credit": "Météo : Open-Meteo (CC BY 4.0)",
+        "indoor": "Intérieur",
+        "percent": "{:.0f} %",
     },
 }
 WEEKDAYS = {
@@ -158,6 +162,36 @@ def temperature_color(value: float, light: bool = False) -> tuple[int, int, int]
                 round(a + (b - a) * fraction) for a, b in zip(colors[i], colors[i + 1], strict=True)
             )
     return colors[-1]
+
+
+# Indoor air bands: inclusive upper limits for good and moderate; above the second is poor.
+# CO2 in ppm; PM2.5 in µg/m³ (WHO 24 h guideline 15).
+CO2_BANDS = (1000, 1400)
+PM25_BANDS = (15, 35)
+# Lenient hiding: tolerate isolated failed polls, never show older readings.
+INDOOR_MAX_FAILURES = 3
+INDOOR_MAX_AGE_POLLS = 3
+
+
+def band_color(value: float, bands: tuple[int, int], palette: dict) -> str:
+    if value <= bands[0]:
+        return palette["accent"]
+    if value <= bands[1]:
+        return palette["warning"]
+    return palette["next"]
+
+
+def indoor_reading(state: ProviderState | None, now: datetime, interval: int) -> dict | None:
+    """Current indoor values, or None whenever they might be outdated."""
+    if (
+        state is None
+        or not state.data
+        or state.auth_required
+        or state.failures >= INDOOR_MAX_FAILURES
+        or stale(state, now, interval * INDOOR_MAX_AGE_POLLS)
+    ):
+        return None
+    return state.data
 
 
 def fit_text(draw, value: str, max_width: int, size: int, bold=False) -> str:
@@ -257,6 +291,7 @@ class Renderer:
             self._weather_page(draw, now, states["weather"], p)
         else:
             self._hero(draw, now, states["weather"], p)
+            self._indoor(draw, now, states.get("indoor"), p)
             self._agenda(draw, now, states["calendar"], p)
         draw = ImageDraw.Draw(image)
         warnings = []
@@ -345,6 +380,44 @@ class Renderer:
         marker = 544 + round((max(-10, min(data["temperature"], 40)) + 10) / 50 * 229)
         draw.line((marker, 159, marker, 168), fill=p["text"], width=3)
         self._rain_chart(draw, now, data, p)
+
+    def _indoor(self, draw, now, state, p):
+        data = indoor_reading(state, now, self.config.polling.indoor_seconds)
+        if data is None:
+            return
+        # (text, colour, bold): values stand out, labels and units stay quiet.
+        separator = (" · ", p["muted"], False)
+        parts = [[(self.words["indoor"], p["muted"], False)]]
+        if data["temperature"] is not None:
+            parts.append([(f"{data['temperature']:.0f}°", p["text"], True)])
+        if data["humidity"] is not None:
+            parts.append([(self.words["percent"].format(data["humidity"]), p["text"], True)])
+        for key, label, unit, bands in (
+            ("co2", "CO₂ ", " ppm", CO2_BANDS),
+            ("pm25", "PM2.5 ", " µg/m³", PM25_BANDS),
+        ):
+            if data[key] is not None:
+                parts.append(
+                    [
+                        (label, p["muted"], False),
+                        (f"{data[key]:.0f}", band_color(data[key], bands, p), True),
+                        (unit, p["muted"], False),
+                    ]
+                )
+        segments = parts[0]
+        for part in parts[1:]:
+            segments = [*segments, separator, *part]
+
+        def width(size):
+            return sum(draw.textlength(s, font=font(size, bold)) for s, _, bold in segments)
+
+        size = 21
+        while size > 14 and width(size) > 490:
+            size -= 1
+        x = 274 - width(size) / 2
+        for value, color, bold in segments:
+            text(draw, (x, 304), value, size, color, bold=bold, anchor="lm")
+            x += draw.textlength(value, font=font(size, bold))
 
     def _rain_chart(self, draw, now, data, p):
         text(draw, (544, 178), self.words["rain_chart"], 13, p["muted"], bold=True, width=232)

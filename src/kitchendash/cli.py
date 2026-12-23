@@ -27,6 +27,9 @@ def main(argv=None):
     )
     commands.add_parser("validate", help="Validate the single configuration file")
     commands.add_parser("sign-in", help="One-time Microsoft device-code sign-in")
+    commands.add_parser(
+        "dirigera-pair", help="One-time pairing with the IKEA DIRIGERA hub (indoor sensor)"
+    )
     commands.add_parser("status", help="Show provider/display status without private data")
     preview = commands.add_parser("render", help="Render a PNG from cached data (no USB access)")
     preview.add_argument("output", type=Path)
@@ -42,6 +45,17 @@ def main(argv=None):
         elif args.command == "sign-in":
             Graph(config).signin()
             print("Outlook sign-in completed. Restart the service to load the account immediately.")
+        elif args.command == "dirigera-pair":
+            from .indoor import pair
+
+            pair(
+                config,
+                lambda: input("Press the action button on the DIRIGERA hub, then press Enter: "),
+            )
+            # The token itself is never printed; the service reads it on its next poll.
+            print(f"DIRIGERA paired; token saved to {config.dirigera_token_path} (owner-only).")
+            if not config.indoor.enabled:
+                print("Set indoor.enabled: true in the configuration to show indoor readings.")
         elif args.command == "run":
             from .app import run
 
@@ -79,7 +93,7 @@ def main(argv=None):
             atomic_write(args.output, Renderer.png(image))
             print(f"Rendered 800x480 to {args.output}")
         return 0
-    except (ConfigError, ProviderError, OSError, Timeout, ValueError) as exc:
+    except (ConfigError, ProviderError, OSError, Timeout, ValueError, EOFError) as exc:
         # ProviderError messages are curated; OS errors must not expose private URLs/payloads.
         message = str(exc) if isinstance(exc, (ConfigError, ProviderError)) else type(exc).__name__
         logging.error("%s", message)

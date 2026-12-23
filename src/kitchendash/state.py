@@ -13,6 +13,21 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Plausible sensor limits; values outside them are treated as missing.
+INDOOR_RANGES = {
+    "temperature": (-40.0, 85.0),
+    "humidity": (0.0, 100.0),
+    "co2": (0.0, 10000.0),
+    "pm25": (0.0, 1000.0),
+}
+# Never written to or restored from disk, so an old reading cannot reappear after a restart.
+MEMORY_ONLY = frozenset({"indoor"})
+
+
+def valid_reading(value: Any, key: str) -> bool:
+    low, high = INDOOR_RANGES[key]
+    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+
 
 def validate_data(name: str, data: dict) -> None:
     if not isinstance(data, dict):
@@ -69,6 +84,14 @@ def validate_data(name: str, data: dict) -> None:
         for filename in data["files"]:
             if not isinstance(filename, str) or Path(filename).name != filename:
                 raise ValueError("Invalid photo filename")
+    elif name == "indoor":
+        if set(data) != set(INDOOR_RANGES):
+            raise ValueError("Invalid indoor data")
+        if all(value is None for value in data.values()):
+            raise ValueError("No indoor readings")
+        for key, value in data.items():
+            if value is not None and not valid_reading(value, key):
+                raise ValueError("Invalid indoor reading")
 
 
 class ProviderError(RuntimeError):
@@ -97,13 +120,15 @@ class ProviderState:
     updated: datetime | None = None
     error: str | None = None
     auth_required: bool = False
+    # Consecutive failed fetches since the last success.
+    failures: int = 0
 
 
 @dataclass
 class State:
     providers: dict[str, ProviderState] = field(
         default_factory=lambda: {
-            name: ProviderState() for name in ("calendar", "weather", "photos")
+            name: ProviderState() for name in ("calendar", "weather", "photos", "indoor")
         }
     )
     lock: RLock = field(default_factory=RLock)
@@ -116,8 +141,9 @@ class State:
     def success(self, name: str, data: dict, directory: Path) -> None:
         validate_data(name, data)
         now = datetime.now(UTC)
-        encoded = json.dumps({"updated": now.isoformat(), "data": data}).encode("utf-8")
-        atomic_write(directory / f"{name}.json", encoded)
+        if name not in MEMORY_ONLY:
+            encoded = json.dumps({"updated": now.isoformat(), "data": data}).encode("utf-8")
+            atomic_write(directory / f"{name}.json", encoded)
         with self.lock:
             self.providers[name] = ProviderState(data=data, updated=now)
         self.changed.set()
@@ -126,10 +152,11 @@ class State:
         with self.lock:
             self.providers[name].error = str(error)
             self.providers[name].auth_required = error.auth
+            self.providers[name].failures += 1
         self.changed.set()
 
     def load(self, directory: Path) -> None:
-        for name in self.providers:
+        for name in self.providers.keys() - MEMORY_ONLY:
             path = directory / f"{name}.json"
             if not path.exists():
                 continue

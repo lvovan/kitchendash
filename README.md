@@ -11,6 +11,8 @@ Dashboard for a kitchen Turing Smart Screen driven by a Raspberry Pi.
 - Rounded Nunito clock and light/dark layouts matching mockups 17/18.
 - Large weather icon, temperature-dependent blue-to-red color, apparent temperature,
   and six-hour precipitation probability (%) / amount (mm) chart.
+- Optional indoor temperature, humidity, CO₂ and PM2.5 line from an IKEA ALPSTUGA
+  (via a DIRIGERA hub), with colour-coded air-quality bands; hidden rather than stale.
 - Free Open-Meteo weather and Internet-provided sunrise/sunset for automatic light/dark themes.
 - Configurable minute refresh and optional 15-second weather/photo page carousel.
 - Cached offline operation, bounded photo storage, USB reconnection, and systemd boot startup.
@@ -75,7 +77,8 @@ once and leaves the running dashboard unchanged; save a corrected file to try ag
 | `photos.folder_path` | `Pictures/KitchenDash`; only direct JPEG/PNG/WebP children are selected |
 | `photos.enabled` | `true`; disable if calendar-only access is desired |
 | `polling.calendar_seconds` | `60`; positive integer seconds between calendar fetches; applied automatically within 10 seconds of a valid save |
-| `polling` | Calendar 60s, weather/photos 1800s; independently configurable from image refresh |
+| `polling` | Calendar 60s, weather/photos 1800s, indoor 120s (minimum 30); independently configurable from image refresh |
+| `indoor.enabled` / `indoor.host` / `indoor.sensor` | `false` / `""` / `""`; DIRIGERA hub address and sensor name for the indoor line (see below) |
 | `power` | Administrator-applied always-on/headless/unused HDMI/Bluetooth policies |
 
 Authentication tokens and caches are generated state, not extra settings files.
@@ -128,6 +131,38 @@ may show no entries. For the dedicated system installation, use
 `journalctl -u kitchendash.service -n 20 --no-pager`.
 Administrator-applied `power` settings still require the administrator installer;
 restarting the app alone cannot change machine-wide OS power policies.
+
+### Indoor air quality (IKEA ALPSTUGA, optional)
+
+An IKEA ALPSTUGA (or another IKEA environment sensor) paired to an IKEA **DIRIGERA**
+hub adds one line under the date: `Indoor 21° · 45% · CO₂ 820 ppm · PM2.5 4 µg/m³`.
+CO₂ is green up to 1000 ppm, amber up to 1400 and red above; PM2.5 is green up to
+15 µg/m³ (WHO 24-hour guideline), amber up to 35 and red above. Values the sensor does
+not report are omitted. CO₂ readings can take hours to settle after the sensor is installed.
+
+1. Pair the sensor with DIRIGERA in the IKEA Home smart app, and reserve the hub's IP
+   address in your router (or use a local host name that resolves to it).
+2. Set `indoor.host` (and `indoor.sensor`, the app's sensor name, if the hub has several
+   environment sensors), save, then on the Pi run and follow the prompt to press the
+   hub's action button:
+
+   ```sh
+   ~/kitchendash/.venv/bin/kitchendash dirigera-pair
+   ```
+
+3. Set `indoor.enabled: true` and save. No restart is needed.
+
+The token is saved beside the config as `dirigera-token` (owner-only) and is never
+printed or logged; it grants full control of the hub, so treat it like a password.
+KitchenDash only reads devices. DIRIGERA's local API is unofficial (accessed through the
+community `dirigera` library) and its self-signed certificate is not verified, so use the
+hub only on the home network; a hub firmware update can break the integration, which
+then simply hides the line.
+
+Readings are kept in memory only, never cached to disk. The line disappears after three
+failed reads in a row, at once if the hub rejects the token, and whenever the last
+reading is older than three `polling.indoor_seconds` intervals; it returns with the next
+successful read. No stale indoor value is ever shown.
 
 ### Connect outlook.com (one-time, owner action)
 
@@ -259,7 +294,8 @@ calendar/photo data: do not expose it through a network server or commit it.
 
 ### Failure behavior
 
-- Missing network: show the clock and cached values with stale-data timestamps.
+- Missing network: show the clock and cached values with stale-data timestamps
+  (indoor readings are hidden instead).
 - Missing/expired authentication: show sign-in required, do not prompt from the service.
 - Missing valid solar times for today's date: use dark theme and display a warning;
   never invent sunrise/sunset or reuse another day's times.

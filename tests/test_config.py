@@ -28,6 +28,10 @@ from kitchendash.config import Config, ConfigError, load_config
         "display: {adaptive_brightness: 'yes'}",
         "display: {min_brightness: 0}",
         "display: {adaptive_brightness: true, brightness: 40, min_brightness: 50}",
+        "indoor: {enabled: true}",
+        "indoor: {host: 'https://192.168.1.20'}",
+        "indoor: {host: '192.168.1.20:8443'}",
+        "polling: {indoor_seconds: 10}",
     ],
 )
 def test_invalid_config_is_explicit(tmp_path, content):
@@ -61,6 +65,8 @@ def test_commented_example_config_matches_defaults():
     example = load_config(Path(__file__).parents[1] / "config.example.yaml")
     assert example.display == Config().display
     assert example.display.adaptive_brightness is False
+    assert example.indoor == Config().indoor
+    assert example.polling == Config().polling
 
 
 def test_config_watch_reports_only_valid_content_changes(tmp_path, caplog):

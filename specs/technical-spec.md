@@ -276,9 +276,9 @@ The service will not contain or transmit the PuTTY private key. The key is used 
 
 PNG mockups at exactly 800×480 are provided in `/mockups`. Mockup 11 uses bold Today events and normal-weight Tomorrow events; mockups 12–16 explore additional emphasis through borders, space, grouping, a timeline, and a filled card. The PNGs are design references, not proof of physical-distance readability. The implementation should preserve their visual hierarchy and undergo the physical readability check above.
 
-## 14. Proposed: indoor air quality from IKEA ALPSTUGA (not implemented)
+## 14. Indoor air quality from IKEA ALPSTUGA (option 1, implemented)
 
-Status: research only (December 2026). Nothing in this section is implemented; choose an access option below before any work starts.
+Status: implemented with option 1 (DIRIGERA local API) and disabled by default. The device capabilities and access options below record the research behind that choice.
 
 ### Device capabilities
 
@@ -311,33 +311,16 @@ The Raspberry Pi 3 has no IEEE 802.15.4 (Thread) radio, so it cannot reach the s
 
 Device state observed on the production Pi (read-only check, December 2026): Raspberry Pi OS arm64, 904 MB RAM (about 690 MB available), a global IPv6 address but no IPv6 default route, no Docker, and no mDNS browsing tools. Whether a DIRIGERA or Thread border router is present on the LAN was not checked.
 
-### Proposed design (for options 1 or 2)
+### Implemented design
 
-- Add an `indoor` provider alongside `calendar`, `weather` and `photos`, reusing `ProviderState`: its own poll interval (60–300 seconds), cached state in `state_dir`, schema validation in `validate_data`, and stale/unavailable states. Never fabricate values. When the provider is disabled or unconfigured, hide the indoor tile instead of showing a setup error.
-- Configuration (single file, commented like the other sections, default disabled), for example:
-
-  ```yaml
-  indoor:
-    enabled: false
-    source: dirigera  # dirigera or homeassistant
-    host: ""          # Hub or Home Assistant address on the LAN
-    sensor: ""        # DIRIGERA device name, or Home Assistant entity prefix
-    poll_seconds: 120
-  ```
-
-  Store the access token in a separate owner-only file beside the config (like `msal-cache.bin`), never in the YAML, the repository or logs.
-- Rendering:
-  - **Family page:** indoor temperature and humidity next to the outdoor weather.
-  - **CO₂ badge:** green below 1000 ppm, amber from 1000 ppm, red from 1400 ppm; a localized "Open a window / Aérez" hint when CO₂ is high and the cached weather shows no rain.
-  - **PM2.5 badge:** colour against the WHO 24-hour guideline of 15 µg/m³, preferring the device's own level indication when available.
-  - **Weather detail page:** optionally a 24-hour CO₂ trend from a bounded history kept by the provider.
-- Power impact: a local poll every few minutes is negligible. A changed value redraws a small rectangle, which partial display updates (section 9) send at roughly the cost of a clock tick.
-- Failure behavior: an unreachable hub, revoked token or missing device keeps the last cached values with a stale timestamp, then hides the tile; the rest of the dashboard is unaffected.
-
-### Open decisions
-
-- Which controller hosts ALPSTUGA (DIRIGERA, Home Assistant, Apple/Google Home), and therefore which option applies.
-- Whether a dependency on the unofficial DIRIGERA API is acceptable, or whether Home Assistant is preferred for its stable API.
-- Final CO₂/PM2.5 thresholds, and the layout space for the indoor tile at physical reading distance.
+- **Provider:** `indoor.py` polls the hub every `polling.indoor_seconds` (default 120, minimum 30) through the `dirigera` library: `GET /v1/devices`, keeping the `environmentSensor` devices. It selects `indoor.sensor` (case-insensitive custom name) or, when empty, the only sensor reporting CO₂, else the only environment sensor; several matches are an error. It returns `temperature`, `humidity`, `co2` and `pm25`. Values outside plausible ranges (−40–85 °C, 0–100 %, 0–10000 ppm, 0–1000 µg/m³) are treated as missing; no value at all, or a sensor the hub reports as not reachable, is a failed poll, because the hub otherwise returns its last known values. The hub connection is reused between polls. Only read requests are sent.
+- **Configuration:** `indoor.enabled` (default `false`), `indoor.host` (IP address or host name; no scheme, port or path; required when enabled) and `indoor.sensor`, plus `polling.indoor_seconds`, all documented in `config.example.yaml`.
+- **Pairing:** `kitchendash dirigera-pair` performs the hub's PKCE authorization: it generates a 128-character verifier with `secrets` (the library's helper uses `random`), sends the challenge, prompts the owner to press the hub's action button, exchanges the code, and writes the token atomically to `dirigera-token` beside the config with mode 0600. The token is never printed or logged. The provider reads the file on every poll, so pairing or re-pairing needs no restart.
+- **No stale values:** readings are held in memory only; `State.success` skips the disk cache for `indoor` and `State.load` never restores it, so nothing reappears after a restart or reload. `ProviderState.failures` counts consecutive failures. The line is hidden when there is no reading, after 3 consecutive failed polls (lenient: isolated failures within the worker's 30/60 s backoff are tolerated), immediately when the hub rejects the token (HTTP 401/403 or no token file), and whenever the last success is older than 3 poll intervals (this also covers a stalled worker). It reappears with the next successful poll. There is no stale footer warning for indoor values, and the rest of the dashboard is unaffected.
+- **Errors:** provider errors are curated (`DIRIGERA hub unreachable`, `Indoor sensor offline`, `DIRIGERA request failed (HTTP n)`, `Unexpected DIRIGERA response` for schema changes, including pydantic validation errors); payloads, URLs and tokens are never logged. Auth errors ask for `dirigera-pair`.
+- **Rendering:** one centred line under the date on the family page (y≈304, up to 490 px wide, 21 px shrinking to 14 px if needed): label, temperature, humidity, `CO₂ n ppm`, `PM2.5 n µg/m³`; values bold, labels and units muted, missing values omitted. CO₂ is green ≤ 1000 ppm, amber ≤ 1400, red above; PM2.5 green ≤ 15 µg/m³ (WHO 24-hour guideline), amber ≤ 35, red above. EN "Indoor", FR "Intérieur". The consecutive-failure count is part of the redraw identity, so hiding takes effect immediately; a value change redraws only the changed rectangle (section 9).
+- **Dependencies:** `dirigera` 1.6.1 with `pydantic`/`pydantic-core`, `websocket-client`, `annotated-types`, `typing-extensions` and `typing-inspection`, pinned in `requirements.lock`. It is imported only when the provider runs; on the Pi 3 the import costs about 11 MB of RSS and 1.7 s once.
+- **Security:** the hub uses a self-signed certificate; the library disables certificate verification and urllib3's insecure-request warnings process-wide on import. Address the hub only on the home LAN. The token grants full hub control and is stored like `msal-cache.bin`.
+- **Not implemented:** the ventilation hint, the device's own level indications, a CO₂ trend, and the Home Assistant option.
 
 References: [IKEA ALPSTUGA product page](https://www.ikea.com/se/en/p/alpstuga-air-quality-sensor-smart-50604187/), [Matter Alpha device profile](https://www.matteralpha.com/ikea-of-sweden/alpstuga-air-quality-monitor-p3329), [`dirigera` library](https://github.com/Leggin/dirigera), [OpenThread Border Router preparation](https://github.com/openthread/ot-docs/blob/main/site/en/guides/border-router/prepare.md).

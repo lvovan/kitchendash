@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,10 @@ import yaml
 
 class ConfigError(ValueError):
     pass
+
+
+# An IPv4 address or DNS host name (no scheme, port or path).
+HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,14 @@ class Polling:
     calendar_seconds: int = 60
     weather_seconds: int = 1800
     photos_seconds: int = 1800
+    indoor_seconds: int = 120
+
+
+@dataclass(frozen=True)
+class Indoor:
+    enabled: bool = False
+    host: str = ""
+    sensor: str = ""
 
 
 @dataclass(frozen=True)
@@ -82,6 +95,7 @@ class Config:
     outlook: Outlook = field(default_factory=Outlook)
     polling: Polling = field(default_factory=Polling)
     photos: Photos = field(default_factory=Photos)
+    indoor: Indoor = field(default_factory=Indoor)
     power: Power = field(default_factory=Power)
     storage: Storage = field(default_factory=Storage)
     locale: str = "en"
@@ -101,6 +115,10 @@ class Config:
     @property
     def token_path(self) -> Path:
         return self.source.parent / "msal-cache.bin"
+
+    @property
+    def dirigera_token_path(self) -> Path:
+        return self.source.parent / "dirigera-token"
 
 
 def config_digest(content: bytes) -> str:
@@ -122,6 +140,7 @@ def load_config(path: Path) -> Config:
         "outlook": Outlook,
         "polling": Polling,
         "photos": Photos,
+        "indoor": Indoor,
         "power": Power,
         "storage": Storage,
     }
@@ -177,6 +196,12 @@ def load_config(path: Path) -> Config:
     ):
         if value <= 0:
             raise ConfigError(f"{name} must be positive")
+    if config.polling.indoor_seconds < 30:
+        raise ConfigError("polling.indoor_seconds must be at least 30")
+    if config.indoor.host and not HOST.fullmatch(config.indoor.host):
+        raise ConfigError("indoor.host must be a hub IP address or host name, without https://")
+    if config.indoor.enabled and not config.indoor.host:
+        raise ConfigError("indoor.enabled requires indoor.host (the DIRIGERA hub address)")
     if config.photos.max_items > 100 or config.photos.cache_mb > 256:
         raise ConfigError("Photo cache limits: max_items <= 100, cache_mb <= 256")
     for value in (

@@ -68,6 +68,22 @@ polling:
   # Seconds between OneDrive photo folder fetches; positive integer, default 1800.
   photos_seconds: 1800
 
+  # Seconds between indoor sensor reads from the DIRIGERA hub; at least 30, default 120.
+  # Indoor readings are hidden after 3 failed reads in a row or when older than 3 intervals.
+  indoor_seconds: 120
+
+indoor:
+  # true shows indoor temperature, humidity, CO2 and PM2.5 from an IKEA environment sensor
+  # (e.g. ALPSTUGA) paired to an IKEA DIRIGERA hub; false (default) hides the line.
+  # Requires host and a one-time "kitchendash dirigera-pair" (the token is stored beside
+  # this file as dirigera-token, never here). Uses the hub's unofficial local API.
+  enabled: false
+  # DIRIGERA hub IP address (reserve it in your router) or host name, e.g. 192.168.1.20.
+  # No https:// or port. Required when enabled. Default "".
+  host: ""
+  # Sensor name as shown in the IKEA Home smart app (case-insensitive). Default "" picks the
+  # only sensor reporting CO2, or the only environment sensor.
+  sensor: ""
 photos:
   # true (default) downloads OneDrive photos; false for calendar-only access.
   # Must be true when pages includes photos.
