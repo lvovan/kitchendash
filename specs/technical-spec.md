@@ -230,6 +230,8 @@ Acceptance: after initial setup and authentication, reboot the Pi and verify tha
 - Run headless without a desktop session, compositor, or browser. Disable unused HDMI output and Bluetooth only when enabled in the single configuration file and confirmed unnecessary on this host.
 - Retain Wi-Fi, SSH, time synchronization, and USB display power. Do not enable USB autosuspend for the screen or any power-saving change that interrupts these functions.
 - Retain the operating system's supported dynamic CPU frequency scaling rather than forcing maximum performance or overclocking. Use scheduled waits rather than busy polling, reuse cached provider data, and avoid animations or per-second rendering.
+- Send the USB screen only what changed: skip a redraw whose pixels are identical to the last frame sent, and write only the changed rectangle with the Rev C partial-bitmap command (a clock tick is about 4% of the 1.5 MB full frame). Send a full frame after (re)connecting, when more than half the screen changed, and at least hourly so a lost partial write cannot persist.
+- While the screen is open, send a Rev C status query whenever it has had no traffic for 4 seconds: after the handshake the screen reboots itself after about 10 seconds of silence, which would force a USB re-enumeration, reconnect, and full-frame resend on every refresh.
 - Use the brightness/night-brightness settings to reduce screen power without changing the sunrise/sunset theme policy.
 - Before implementation is accepted, check overnight uptime, SSH reachability, continuous display updates, and absence of suspend/USB disconnects. Measure idle power with the actual USB screen attached and verify no undervoltage/throttling; do not claim a wattage target without measurement.
 

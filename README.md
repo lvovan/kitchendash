@@ -205,7 +205,13 @@ the installer does not reboot the Pi itself.
 
 The app never requests sleep or screen blanking, sleeps between scheduled work,
 uses OS dynamic CPU frequency scaling, and dims the still-visible USB screen at
-night. Wi-Fi/SSH are retained. The USB rule disables autosuspend for the display.
+night. It sends the screen only the rectangle that changed since the last frame
+(typically the clock, ~4% of the screen) and skips pixel-identical redraws; a full
+frame is sent after reconnecting, for large changes, and at least hourly. Between
+frames it sends a tiny status query every 4 seconds: after the handshake the Rev C
+screen reboots itself after ~10 seconds without traffic, which otherwise caused a
+USB disconnect, reconnect and full-frame resend every minute.
+Wi-Fi/SSH are retained. The USB rule disables autosuspend for the display.
 Keep the Pi's 5V supply stable: undervoltage cannot be fixed in software.
 
 ### Operations

@@ -5,9 +5,10 @@ from datetime import datetime
 from unittest.mock import Mock, patch
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
 
 from kitchendash import app
+from kitchendash import display as display_module
 from kitchendash.app import _run, brightness_at, next_refresh
 from kitchendash.config import Display as DisplayConfig
 from kitchendash.config import Outlook, Polling, load_config
@@ -326,6 +327,75 @@ def test_rev_c_reversed_payload_is_exactly_180_degree_rotation():
     assert expected != normal
 
 
+def test_display_sends_only_changed_region(config):
+    device = Mock()
+    first = Image.new("RGB", (800, 480), "white")
+    tick = first.copy()
+    tick.paste("black", (402, 75, 505, 214))
+    page = Image.new("RGB", (800, 480), "black")
+    clock = [0.0]
+    with (
+        patch("kitchendash.display.BoundedRevC", return_value=device),
+        patch("kitchendash.display.time.monotonic", lambda: clock[0]),
+    ):
+        display = Display(config)
+        display.show(first, 80)
+        device.DisplayPILImage.assert_called_once_with(first)
+        display.show(first.copy(), 80)
+        assert device.DisplayPILImage.call_count == 1
+        display.show(tick, 80)
+        crop, x, y = device.DisplayPILImage.call_args.args
+        assert (x, y, crop.size) == (402, 75, (103, 139))
+        display.show(page, 80)
+        device.DisplayPILImage.assert_called_with(page)
+        clock[0] = display_module.FULL_FRAME_SECONDS
+        display.show(first, 80)
+        device.DisplayPILImage.assert_called_with(first)
+    assert device.DisplayPILImage.call_count == 4
+
+
+def _panel(device, previous, image, x=0, y=0):
+    """Decode the rev C byte stream into a row-major 800x480 panel framebuffer."""
+
+    def unchunk(data):
+        return b"".join(data[i : i + 249] for i in range(0, len(data), 250))
+
+    if previous is None:
+        data = unchunk(device._generate_full_image(image))
+        return bytearray(b"".join(data[i : i + 3] for i in range(0, len(data), 4)))
+    raw, _ = device._generate_update_image(image, x, y, 0)
+    raw = bytes(raw[:-2])
+    raw = unchunk(raw) if len(raw) > 250 else raw
+    size = 4 if device.rom_version > 88 else 3
+    while raw:
+        address = int.from_bytes(raw[:3], "big")
+        width = int.from_bytes(raw[3:5], "big")
+        line, raw = raw[5 : 5 + width * size], raw[5 + width * size :]
+        pixels = b"".join(line[i : i + 3] for i in range(0, len(line), size))
+        previous[address * 3 : (address + width) * 3] = pixels
+    return previous
+
+
+@pytest.mark.parametrize("orientation", [Orientation.LANDSCAPE, Orientation.REVERSE_LANDSCAPE])
+@pytest.mark.parametrize("rom", [87, 89])
+def test_rev_c_partial_update_matches_full_frame(orientation, rom):
+    from library.lcd.lcd_comm_rev_c import SubRevision
+
+    device = BoundedRevC.__new__(BoundedRevC)
+    device.lcd_serial = None
+    device.display_width, device.display_height = 480, 800
+    device.sub_revision = SubRevision.REV_5INCH
+    device.rom_version = rom
+    device.orientation = orientation
+    old = Image.effect_noise((800, 480), 64).convert("RGB")
+    new = old.copy()
+    new.paste(Image.effect_noise((103, 139), 90).convert("RGB"), (402, 75))
+    box = ImageChops.difference(old, new).getbbox()
+    panel = _panel(device, _panel(device, None, old), new.crop(box), box[0], box[1])
+    assert panel == _panel(device, None, new)
+    assert panel != _panel(device, None, old)
+
+
 @pytest.mark.parametrize("page", ["family", "weather_detail", "photos"])
 def test_pages_render_without_network_or_auth(config, page):
     now, state = data(config)
@@ -370,7 +440,77 @@ def test_service_sleeps_until_configured_refresh_instead_of_polling(config, inte
         patch("kitchendash.app.Renderer") as renderer,
         patch("kitchendash.app.Display") as display,
     ):
+        display.return_value.keepalive_in.return_value = None
         _run(config)
     assert delays == [interval, interval]
     assert renderer.return_value.render.call_count == 2
     assert display.return_value.show.call_count == 2
+
+
+def test_service_keeps_idle_screen_alive_and_reconnects_on_failure(config):
+    clock = [datetime(2026, 12, 22, 12, 0, 1, tzinfo=config.timezone).timestamp()]
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock[0], tz)
+
+    stop = threading.Event()
+    state = State()
+    delays = []
+
+    def wait(seconds):
+        delays.append(seconds)
+        clock[0] += seconds
+        if len(delays) == 4:
+            stop.set()
+
+    state.changed = Mock()
+    state.changed.wait.side_effect = wait
+    with (
+        patch("kitchendash.app.Event", return_value=stop),
+        patch("kitchendash.app.State", return_value=state),
+        patch("kitchendash.app.datetime", ClockDateTime),
+        patch("kitchendash.app.time.time", side_effect=lambda: clock[0]),
+        patch("kitchendash.app.time.monotonic", side_effect=lambda: clock[0]),
+        patch("kitchendash.app.signal.signal"),
+        patch("kitchendash.app.Thread"),
+        patch("kitchendash.app.atomic_write"),
+        patch("kitchendash.app.Renderer") as renderer,
+        patch("kitchendash.app.Display") as display,
+    ):
+        screen = display.return_value
+        screen.keepalive_in.return_value = 4.0
+        screen.keepalive.side_effect = [None, OSError("reset"), None, None]
+        _run(config)
+    # Keepalive wake-ups neither redraw nor resend; a failed keepalive reconnects at once.
+    assert delays == [4.0, 0.1, 4.0, 4.0]
+    assert renderer.return_value.render.call_count == 1
+    assert screen.show.call_count == 2
+    assert screen.keepalive.call_count == 4
+
+
+def test_display_keepalive_only_after_silence(config):
+    from library.lcd.lcd_comm_rev_c import Command
+
+    device = Mock()
+    clock = [100.0]
+    with (
+        patch("kitchendash.display.BoundedRevC", return_value=device),
+        patch("kitchendash.display.time.monotonic", lambda: clock[0]),
+    ):
+        display = Display(config)
+        assert display.keepalive_in() is None
+        display.show(Image.new("RGB", (800, 480)), 80)
+        clock[0] += display_module.KEEPALIVE_SECONDS - 1
+        display.keepalive()
+        device._send_command.assert_not_called()
+        assert display.keepalive_in() == 1
+        clock[0] += 1
+        display.keepalive()
+        device._send_command.assert_called_once_with(Command.QUERY_STATUS, readsize=1024)
+        device._send_command.side_effect = OSError("reset")
+        clock[0] += display_module.KEEPALIVE_SECONDS
+        with pytest.raises(OSError):
+            display.keepalive()
+    assert display.device is None and display.shown is None

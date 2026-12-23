@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import serial
+from PIL import ImageChops
 
 from .config import Config
 
@@ -50,13 +52,41 @@ class BoundedRevC(LcdCommRevC):
         return result
 
 
+# Above this share of changed pixels, one full frame is cheaper than a partial write.
+PARTIAL_MAX_AREA = 0.5
+# Periodically resend everything so a missed partial write cannot persist on screen.
+FULL_FRAME_SECONDS = 3600
+# After the handshake, the Rev C screen reboots itself after ~10 s without traffic.
+KEEPALIVE_SECONDS = 4
+
+
 class Display:
     def __init__(self, config: Config):
         self.config = config
         self.device: BoundedRevC | None = None
         self.brightness: int | None = None
+        self.shown = None
+        self.full_at = 0.0
+        self.sent = 0.0
+
+    def keepalive_in(self) -> float | None:
+        """Seconds until the open screen needs traffic, or None when it is not open."""
+        if self.device is None:
+            return None
+        return self.sent + KEEPALIVE_SECONDS - time.monotonic()
+
+    def keepalive(self):
+        if self.device is None or time.monotonic() < self.sent + KEEPALIVE_SECONDS:
+            return
+        try:
+            self.device._send_command(Command.QUERY_STATUS, readsize=1024)
+            self.sent = time.monotonic()
+        except (OSError, serial.SerialException):
+            self.close()
+            raise
 
     def show(self, image, brightness: int):
+        """Send only what changed: a full frame is ~1.5 MB over USB, a clock tick ~4% of it."""
         try:
             if self.device is None:
                 self.device = BoundedRevC(self.config.display.port, 480, 800)
@@ -71,7 +101,23 @@ class Display:
             if self.brightness != brightness:
                 self.device.SetBrightness(brightness)
                 self.brightness = brightness
-            self.device.DisplayPILImage(image)
+                self.sent = time.monotonic()
+            now = time.monotonic()
+            box = None
+            if self.shown is not None and now < self.full_at:
+                box = ImageChops.difference(self.shown, image).getbbox()
+                if box is None:
+                    return
+                width, height = box[2] - box[0], box[3] - box[1]
+                if width * height > PARTIAL_MAX_AREA * image.width * image.height:
+                    box = None
+            if box is None:
+                self.device.DisplayPILImage(image)
+                self.full_at = now + FULL_FRAME_SECONDS
+            else:
+                self.device.DisplayPILImage(image.crop(box), box[0], box[1])
+            self.shown = image.copy()
+            self.sent = time.monotonic()
         except (OSError, serial.SerialException):
             self.close()
             raise
@@ -80,5 +126,6 @@ class Display:
         device = self.device
         self.device = None
         self.brightness = None
+        self.shown = None
         if device is not None:
             device.closeSerial()

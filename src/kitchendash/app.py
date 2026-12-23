@@ -256,6 +256,13 @@ def _run(config: Config, *, output_only=False) -> bool:
                             }
                         ).encode(),
                     )
+            if display is not None and not usb_error:
+                try:
+                    display.keepalive()
+                except OSError:
+                    logger.error("USB display unavailable; retrying every 5 seconds")
+                    usb_error = True
+                    retry = time.monotonic()
             current = time.time()
             # Wake only at a deadline or a provider notification, not on a polling loop.
             wait = min(max(refresh - current, 0.1), 60 - current % 60)
@@ -267,6 +274,8 @@ def _run(config: Config, *, output_only=False) -> bool:
                 )
             if usb_error:
                 wait = min(wait, max(retry - time.monotonic(), 0.1))
+            elif display is not None and (keepalive := display.keepalive_in()) is not None:
+                wait = min(wait, keepalive)
             if watch is not None:
                 wait = min(wait, config_check - time.monotonic())
             if not stop.is_set():
