@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import signal
 import time
 from datetime import datetime
+from itertools import pairwise
 from threading import Event, Thread
 
 from filelock import FileLock
@@ -21,16 +23,53 @@ logger = logging.getLogger(__name__)
 # Hashing the small, page-cached config file is negligible work, even on a Pi 3.
 CONFIG_CHECK_SECONDS = 10
 RELOAD_JOIN_SECONDS = 20
+# Adaptive brightness: sunlight (W/m²) treated as dusk and as full daylight.
+DAYLIGHT_DIM_WM2 = 2
+DAYLIGHT_FULL_WM2 = 300
+BRIGHTNESS_STEP = 5
+RADIATION_GAP_SECONDS = 1800
 # Survives in-process reloads so a stop request during a reload is not forgotten.
 terminated = Event()
 
 
-def brightness_at(config: Config, now: datetime) -> int:
-    start = datetime.strptime(config.display.night_start, "%H:%M").time()
-    end = datetime.strptime(config.display.night_end, "%H:%M").time()
+def solar_radiation(weather: dict | None, now: datetime) -> float | None:
+    """Forecast sunlight (W/m²) at now, or None when the cached forecast does not cover it."""
+    points = []
+    for quarter in (weather or {}).get("radiation", []):
+        try:
+            # Each value is the mean of the preceding 15 minutes: center it on that interval.
+            time = datetime.fromisoformat(quarter["time"]).timestamp() - 450
+            points.append((time, float(quarter["ghi"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    points.sort()
+    moment = now.timestamp()
+    for (t0, v0), (t1, v1) in pairwise(points):
+        if t0 <= moment <= t1 and t1 - t0 <= RADIATION_GAP_SECONDS:
+            return v0 + (v1 - v0) * (moment - t0) / (t1 - t0) if t1 > t0 else v0
+    return None
+
+
+def brightness_at(config: Config, now: datetime, weather: dict | None = None) -> int:
+    display = config.display
+    start = datetime.strptime(display.night_start, "%H:%M").time()
+    end = datetime.strptime(display.night_end, "%H:%M").time()
     current = now.time().replace(tzinfo=None)
     night = start <= current < end if start < end else current >= start or current < end
-    return config.display.night_brightness if night else config.display.brightness
+    if night:
+        return display.night_brightness
+    if not display.adaptive_brightness:
+        return display.brightness
+    radiation = solar_radiation(weather, now)
+    if radiation is None:
+        return display.brightness
+    # Perceived brightness is logarithmic: scale between dusk-level and bright daylight.
+    span = math.log10(DAYLIGHT_FULL_WM2 / DAYLIGHT_DIM_WM2)
+    share = min(max(math.log10(max(radiation, DAYLIGHT_DIM_WM2) / DAYLIGHT_DIM_WM2) / span, 0), 1)
+    level = display.min_brightness + (display.brightness - display.min_brightness) * share
+    # Coarse steps avoid sending a brightness command for imperceptible changes.
+    level = round(level / BRIGHTNESS_STEP) * BRIGHTNESS_STEP
+    return int(min(max(level, display.min_brightness), display.brightness))
 
 
 def next_refresh(timestamp: float, interval: int) -> float:
@@ -197,7 +236,7 @@ def _run(config: Config, *, output_only=False) -> bool:
             page = config.pages[cycle % len(config.pages)]
             photo = cycle // len(config.pages)
             theme = automatic_theme(config, states["weather"].data, now)
-            brightness = brightness_at(config, now)
+            brightness = brightness_at(config, now, states["weather"].data)
             # Provider changes prompt a redraw without increasing their polling frequency.
             version = tuple((s.updated, s.error, s.auth_required) for s in states.values())
             identity = (page, photo if page == "photos" else 0, theme, brightness, version)

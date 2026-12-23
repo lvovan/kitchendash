@@ -28,6 +28,8 @@ class Display:
     night_start: str = "22:00"
     night_end: str = "07:00"
     reverse: bool = False
+    adaptive_brightness: bool = False
+    min_brightness: int = 45
 
 
 @dataclass(frozen=True)
@@ -177,9 +179,17 @@ def load_config(path: Path) -> Config:
             raise ConfigError(f"{name} must be positive")
     if config.photos.max_items > 100 or config.photos.cache_mb > 256:
         raise ConfigError("Photo cache limits: max_items <= 100, cache_mb <= 256")
-    for value in (config.display.brightness, config.display.night_brightness):
+    for value in (
+        config.display.brightness,
+        config.display.night_brightness,
+        config.display.min_brightness,
+    ):
         if not 1 <= value <= 100:
             raise ConfigError("Brightness must be between 1 and 100 (screen stays awake)")
+    if config.display.adaptive_brightness and (
+        config.display.min_brightness > config.display.brightness
+    ):
+        raise ConfigError("display.min_brightness must not exceed display.brightness")
     try:
         datetime.strptime(config.display.night_start, "%H:%M")
         datetime.strptime(config.display.night_end, "%H:%M")

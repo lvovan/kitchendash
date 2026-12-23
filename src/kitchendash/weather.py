@@ -24,6 +24,8 @@ def fetch_weather(config: Config) -> dict:
                 "current": "temperature_2m,apparent_temperature,weather_code",
                 "daily": "temperature_2m_min,temperature_2m_max,sunrise,sunset",
                 "hourly": "precipitation_probability,precipitation",
+                # Sunlight (W/m², clouds included) for adaptive brightness.
+                "minutely_15": "shortwave_radiation",
                 "forecast_days": 2,
             },
             timeout=(5, 20),
@@ -52,12 +54,19 @@ def fetch_weather(config: Config) -> dict:
             }
             for i, timestamp in enumerate(hourly["time"])
         ]
+        quarters = result.get("minutely_15") or {"time": [], "shortwave_radiation": []}
+        radiation = [
+            {"time": local_time(timestamp), "ghi": quarters["shortwave_radiation"][i]}
+            for i, timestamp in enumerate(quarters["time"])
+            if quarters["shortwave_radiation"][i] is not None
+        ]
         data = {
             "temperature": float(result["current"]["temperature_2m"]),
             "apparent_temperature": result["current"]["apparent_temperature"],
             "code": int(result["current"]["weather_code"]),
             "days": days,
             "hourly": hours,
+            "radiation": radiation,
         }
         validate_data("weather", data)
         return data

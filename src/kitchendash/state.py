@@ -47,6 +47,13 @@ def validate_data(name: str, data: dict) -> None:
                 raise ValueError("Invalid precipitation probability")
             if amount is not None and (not math.isfinite(amount) or amount < 0):
                 raise ValueError("Invalid precipitation amount")
+        if not isinstance(data.get("radiation", []), list):
+            raise ValueError("Invalid solar radiation forecast")
+        for quarter in data.get("radiation", []):
+            if datetime.fromisoformat(quarter["time"]).tzinfo is None:
+                raise ValueError("Missing radiation timezone")
+            if not math.isfinite(quarter["ghi"]) or quarter["ghi"] < 0:
+                raise ValueError("Invalid solar radiation")
         if not isinstance(data["days"], dict):
             raise ValueError("Invalid weather days")
         for day, values in data["days"].items():

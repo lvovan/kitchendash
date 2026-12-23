@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import pytest
 
 from kitchendash.app import ConfigWatch
-from kitchendash.config import ConfigError, load_config
+from kitchendash.config import Config, ConfigError, load_config
 
 
 @pytest.mark.parametrize(
@@ -23,6 +25,9 @@ from kitchendash.config import ConfigError, load_config
         "photos: {folder_path: ''}",
         "extra: false",
         "display: {refresh_second: 60}",
+        "display: {adaptive_brightness: 'yes'}",
+        "display: {min_brightness: 0}",
+        "display: {adaptive_brightness: true, brightness: 40, min_brightness: 50}",
     ],
 )
 def test_invalid_config_is_explicit(tmp_path, content):
@@ -50,6 +55,12 @@ def test_upside_down_mount_option_is_loaded_as_a_boolean(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text("display: {reverse: true}")
     assert load_config(path).display.reverse is True
+
+
+def test_commented_example_config_matches_defaults():
+    example = load_config(Path(__file__).parents[1] / "config.example.yaml")
+    assert example.display == Config().display
+    assert example.display.adaptive_brightness is False
 
 
 def test_config_watch_reports_only_valid_content_changes(tmp_path, caplog):

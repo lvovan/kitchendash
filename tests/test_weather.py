@@ -80,6 +80,10 @@ def weather_response(config):
             "precipitation_probability": [65, None],
             "precipitation": [0.8, None],
         },
+        "minutely_15": {
+            "time": [timestamp("2026-12-22T12:00"), timestamp("2026-12-22T12:15")],
+            "shortwave_radiation": [210.5, None],
+        },
     }
 
 
@@ -105,6 +109,18 @@ def test_weather_request_includes_solar_apparent_and_hourly_fields(config):
         "precipitation": 0.8,
     }
     assert data["hourly"][1]["precipitation"] is None
+    assert params["minutely_15"] == "shortwave_radiation"
+    assert data["radiation"] == [{"time": "2026-12-22T12:00:00+01:00", "ghi": 210.5}]
+
+
+@pytest.mark.parametrize("value", [-1, float("nan")])
+def test_invalid_solar_radiation_surfaces_provider_errors(config, value):
+    response = Mock()
+    response.json.return_value = weather_response(config)
+    response.json.return_value["minutely_15"]["shortwave_radiation"][0] = value
+    with patch("kitchendash.weather.requests.get", return_value=response):
+        with pytest.raises(ProviderError, match="invalid data"):
+            fetch_weather(config)
 
 
 @pytest.mark.parametrize("value", [-1, 101, float("nan")])

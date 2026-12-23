@@ -1,43 +1,98 @@
-# Copy this one file to ~/.config/kitchendash/config.yaml. No secrets belong here.
-# The installed systemd service automatically restarts after valid configuration saves.
-display:
-  width: 800
-  height: 480
-  port: AUTO
-  refresh_seconds: 60
-  cycle_seconds: 15
-  theme: auto
-  brightness: 80
-  night_brightness: 25
-  night_start: "22:00"
-  night_end: "07:00"
-  reverse: false  # Set true to rotate the entire USB screen image 180 degrees (upside-down mount).
+# KitchenDash configuration. Copy this one file to ~/.config/kitchendash/config.yaml.
+# No secrets belong here. Saves are checked every 10 seconds; a valid change is applied
+# automatically (in-process restart), an invalid one is logged and ignored.
+# Unknown keys are rejected. Omitted keys use the default shown in each comment.
 
-# Add weather_detail and/or photos to enable the 15-second carousel.
+display:
+  # Panel width in pixels. Only 800 is supported (Turing 5-inch Rev C, landscape).
+  width: 800
+  # Panel height in pixels. Only 480 is supported.
+  height: 480
+  # Serial port of the USB screen: AUTO (detect) or a device path such as /dev/ttyACM0.
+  port: AUTO
+  # Seconds between full image redraws; positive integer, default 60 (aligned to the minute).
+  refresh_seconds: 60
+  # Seconds each page stays visible when several pages are listed; positive integer, default 15.
+  cycle_seconds: 15
+  # Colour theme: auto (light from sunrise to sunset, dark otherwise), light, or dark. Default auto.
+  theme: auto
+  # Daytime screen brightness in percent, 1-100 (default 80). With adaptive_brightness
+  # this is the maximum, reached in bright daylight.
+  brightness: 80
+  # Brightness in percent during quiet hours (night_start to night_end), 1-100. Default 25.
+  # Always used at night, whether or not adaptive_brightness is enabled.
+  night_brightness: 25
+  # Quiet hours start, local time "HH:MM" (24-hour, quoted). Default "22:00".
+  night_start: "22:00"
+  # Quiet hours end, local time "HH:MM"; may be earlier than night_start (crosses midnight). Default "07:00".
+  night_end: "07:00"
+  # true rotates the whole image 180 degrees for an upside-down mount; false (default) for normal.
+  reverse: false
+  # true follows daylight outside quiet hours using Open-Meteo solar irradiance (clouds
+  # included) for the configured location; false (default) keeps a fixed brightness.
+  # Falls back to brightness when no current forecast is cached.
+  adaptive_brightness: false
+  # Lowest adaptive brightness outside quiet hours, 1-100 and not above brightness. Default 45.
+  # Used at dusk/after sunset so the screen stays readable under room lighting.
+  min_brightness: 45
+
+# Pages shown in rotation, any of: family, weather_detail, photos. Default [family].
+# Listing several enables the carousel (see display.cycle_seconds).
 pages: [family]
+# Language of dates and labels: en or fr. Default en.
 locale: en
+
 location:
+  # Display name of the place.
   name: Paris
+  # Latitude in decimal degrees, -90 to 90 (used for weather, sunrise/sunset and daylight).
   latitude: 48.8566
+  # Longitude in decimal degrees, -180 to 180.
   longitude: 2.3522
+  # IANA time zone for dates, event times and quiet hours, e.g. Europe/Paris.
   timezone: Europe/Paris
+
 outlook:
-  client_id: ""  # Your personal-account public-client app's Application ID.
+  # Application (client) ID of your personal-account public-client app (a UUID).
+  # Empty ("") shows an Outlook setup-needed state instead of the calendar and photos.
+  client_id: ""
+  # Sign-in authority. Only https://login.microsoftonline.com/consumers is supported.
   authority: https://login.microsoftonline.com/consumers
+
 polling:
-  calendar_seconds: 60  # Graph fetch interval; independent of display.refresh_seconds.
+  # Seconds between Outlook calendar fetches; positive integer, default 60.
+  # Independent of display.refresh_seconds.
+  calendar_seconds: 60
+  # Seconds between Open-Meteo weather fetches (also refreshes daylight data); default 1800.
   weather_seconds: 1800
+  # Seconds between OneDrive photo folder fetches; positive integer, default 1800.
   photos_seconds: 1800
+
 photos:
+  # true (default) downloads OneDrive photos; false for calendar-only access.
+  # Must be true when pages includes photos.
   enabled: true
+  # OneDrive folder path; only direct JPEG/PNG/WebP children are used. Default Pictures/KitchenDash.
   folder_path: Pictures/KitchenDash
+  # Optional OneDrive folder item ID; when set it is used instead of folder_path. Default "".
   folder_id: ""
+  # Maximum photos kept, 1-100. Default 24.
   max_items: 24
+  # Maximum photo cache size in MB, 1-256. Default 64.
   cache_mb: 64
+
 storage:
+  # Directory for caches, status files and the last frame; ~ is expanded.
   state_dir: ~/.local/state/kitchendash
+
 power:
+  # The four settings below are true or false (default true) and are applied by the
+  # administrator installer (deploy/power-policy.py), not by the running dashboard.
+  # true masks the system sleep/suspend targets.
   prevent_sleep: true
+  # true boots to the console (multi-user.target) without a desktop session.
   headless: true
+  # true disables the unused HDMI output via the kernel command line.
   disable_unused_hdmi: true
+  # true disables the Bluetooth service.
   disable_unused_bluetooth: true

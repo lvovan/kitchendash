@@ -67,6 +67,9 @@ once and leaves the running dashboard unchanged; save a corrected file to try ag
 | `pages` | `[family]`; add `weather_detail` and/or `photos` to rotate |
 | `display.theme` | `auto` (Internet sunrise/sunset); optional `light` / `dark` override |
 | `display.reverse` | `false`; set `true` to rotate the entire USB image **180°** for an upside-down screen |
+| `display.brightness` / `display.night_brightness` | `80` / `25` percent (1–100); night level applies between `display.night_start` and `display.night_end` (`22:00`–`07:00`) |
+| `display.adaptive_brightness` | `false`; set `true` to follow daylight outside quiet hours (see below) |
+| `display.min_brightness` | `45`; adaptive-brightness floor (1–100, not above `display.brightness`) |
 | `location` | Paris coordinates and `Europe/Paris`; controls weather, dates and event times |
 | `outlook.client_id` | Your public-client app ID; empty shows an explicit setup-needed state |
 | `photos.folder_path` | `Pictures/KitchenDash`; only direct JPEG/PNG/WebP children are selected |
@@ -77,6 +80,29 @@ once and leaves the running dashboard unchanged; save a corrected file to try ag
 
 Authentication tokens and caches are generated state, not extra settings files.
 Never put tokens or an Outlook password in the config, repository, or logs.
+`config.example.yaml` documents every setting and its allowed values in a comment
+above the field.
+
+### Adaptive brightness
+
+With `display.adaptive_brightness: true`, brightness outside quiet hours follows
+how bright it is outdoors at `location`. The regular weather poll also requests
+Open-Meteo's 15-minute `shortwave_radiation` forecast (sunlight in W/m², clouds
+included). Each minute the dashboard interpolates it at the current time and maps it
+on a logarithmic scale: about 2 W/m² (dusk) or less gives `display.min_brightness`, and
+300 W/m² or more gives `display.brightness`, in 5% steps. The floor keeps the screen
+readable in a lamp-lit room after sunset. Quiet hours always use
+`display.night_brightness`, and the redraw schedule is unchanged. A brightness
+change sends only a tiny brightness command. Each weather fetch caches the forecast
+through the end of tomorrow; once the cached forecast no longer covers the current time
+(last successful fetch before yesterday), it uses `display.brightness`.
+
+```yaml
+display:
+  brightness: 80
+  adaptive_brightness: true
+  min_brightness: 45
+```
 
 For an upside-down mount, change the existing section to include:
 
@@ -205,7 +231,8 @@ the installer does not reboot the Pi itself.
 
 The app never requests sleep or screen blanking, sleeps between scheduled work,
 uses OS dynamic CPU frequency scaling, and dims the still-visible USB screen at
-night. It sends the screen only the rectangle that changed since the last frame
+night (and, optionally, when it is dark outside; see Adaptive brightness). It sends
+the screen only the rectangle that changed since the last frame
 (typically the clock, ~4% of the screen) and skips pixel-identical redraws; a full
 frame is sent after reconnecting, for large changes, and at least hourly. Between
 frames it sends a tiny status query every 4 seconds: after the handshake the Rev C

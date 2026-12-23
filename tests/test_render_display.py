@@ -283,6 +283,46 @@ def test_night_brightness_wraps_midnight(config):
     assert brightness_at(config, datetime(2026, 12, 23, 7, 0)) == 80
 
 
+def radiation(config, values):
+    first = datetime(2026, 12, 22, 12, 0, tzinfo=config.timezone).timestamp()
+    return {
+        "radiation": [
+            {
+                "time": datetime.fromtimestamp(first + i * 900, config.timezone).isoformat(),
+                "ghi": value,
+            }
+            for i, value in enumerate(values)
+        ]
+    }
+
+
+def test_adaptive_brightness_follows_daylight_between_floor_and_maximum(config):
+    config = replace(config, display=DisplayConfig(adaptive_brightness=True, min_brightness=45))
+    at = datetime(2026, 12, 22, 12, 0, tzinfo=config.timezone)
+    assert brightness_at(config, at, radiation(config, [0, 0])) == 45
+    assert brightness_at(config, at, radiation(config, [800, 900])) == 80
+    # 12:00 lies halfway between interval centres 11:52:30 (100) and 12:07:30 (200): 150 W/m².
+    assert brightness_at(config, at, radiation(config, [100, 200])) == 75
+    assert brightness_at(config, at, radiation(config, [20, 20])) == 60
+
+
+def test_adaptive_brightness_keeps_quiet_hours_and_falls_back_without_data(config):
+    adaptive = replace(config, display=DisplayConfig(adaptive_brightness=True))
+    noon = datetime(2026, 12, 22, 12, 0, tzinfo=config.timezone)
+    night = datetime(2026, 12, 22, 23, 0, tzinfo=config.timezone)
+    bright = radiation(config, [800] * 96)
+    assert brightness_at(adaptive, night, bright) == 25
+    assert brightness_at(config, noon, radiation(config, [0, 0])) == 80
+    assert brightness_at(adaptive, noon, None) == 80
+    assert brightness_at(adaptive, noon, {"days": {}}) == 80
+    # A forecast that does not cover now, or has a gap, is not extrapolated.
+    later = datetime(2026, 12, 22, 18, 0, tzinfo=config.timezone)
+    assert brightness_at(adaptive, later, radiation(config, [0, 0])) == 80
+    gap = radiation(config, [0, 0, 0, 0])
+    del gap["radiation"][1:3]
+    assert brightness_at(adaptive, noon.replace(minute=20), gap) == 80
+
+
 def test_usb_failure_reinitializes_before_next_frame(config):
     device = Mock()
     device.DisplayPILImage.side_effect = [OSError("unplugged"), None]
