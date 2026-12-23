@@ -64,7 +64,7 @@ once and leaves the running dashboard unchanged; save a corrected file to try ag
 | Setting | Default / behavior |
 |---|---|
 | `locale` | `en` or `fr` |
-| `display.refresh_seconds` | `60`; redraw the image from cached provider data |
+| `display.refresh_seconds` | `60`; redraw from cached data, with an additional clock refresh every minute |
 | `display.cycle_seconds` | `15`; independent page-change timer |
 | `pages` | `[family]`; add `weather_detail` and/or `photos` to rotate |
 | `display.theme` | `auto` (Internet sunrise/sunset); optional `light` / `dark` override |
@@ -266,10 +266,12 @@ the installer does not reboot the Pi itself.
 
 The app never requests sleep or screen blanking, sleeps between scheduled work,
 uses OS dynamic CPU frequency scaling, and dims the still-visible USB screen at
-night (and, optionally, when it is dark outside; see Adaptive brightness). It sends
-the screen only the rectangle that changed since the last frame
-(typically the clock, ~4% of the screen) and skips pixel-identical redraws; a full
-frame is sent after reconnecting, for large changes, and at least hourly. Between
+night (and, optionally, when it is dark outside; see Adaptive brightness). The clock
+is redrawn on each minute boundary, independently of provider polling and even when
+`display.refresh_seconds` is longer. Each minute sends a full frame so a missed
+partial update cannot leave an older time on screen. Other redraws send only changed
+rectangles or skip identical pixels; reconnects and large changes also send a full
+frame. Full frames use more USB traffic and power than partial updates. Between
 frames it sends a tiny status query every 4 seconds: after the handshake the Rev C
 screen reboots itself after ~10 seconds without traffic, which otherwise caused a
 USB disconnect, reconnect and full-frame resend every minute.

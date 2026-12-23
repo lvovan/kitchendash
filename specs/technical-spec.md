@@ -61,7 +61,7 @@ The service will be a single Python process. It will poll providers on separate 
 
 | Component | Poll interval | Cache |
 |---|---|---|
-| Image and clock | 60 seconds by default (`display.refresh_seconds`) | Latest provider state |
+| Image and clock | Clock every minute; additional redraws at `display.refresh_seconds` (default 60 seconds) | Latest provider state |
 | Calendar | 60 seconds by default (`polling.calendar_seconds`) | 30 minutes of stale fallback |
 | Weather | 30 minutes | 6 hours of stale fallback |
 | Photos | 30 minutes; display 15 seconds/page | Local resized cache |
@@ -152,7 +152,7 @@ Follow the provider's [API documentation](https://open-meteo.com/en/docs) and [f
 - English and French strings come from a localization dictionary.
 - Select the light or dark theme on startup and reevaluate at least once per minute using the configured location's sunrise/sunset times. Redraw the full page when the theme changes, including while a page remains visible. Respect the configured time zone and daylight-saving changes. Theme selection is independent of the fixed night-brightness schedule.
 
-The service shall render and send a complete image every `display.refresh_seconds` (default 60). At the default interval, align refreshes to local minute boundaries so the clock changes on time. Page changes and sunrise/sunset theme transitions trigger an additional full refresh without waiting for the periodic interval. Partial display updates are optional and depend on confirming ROM revision support (`ROM > 88`) on the physical device.
+The service shall redraw the clock at each minute boundary even when `display.refresh_seconds` is longer, sending a complete image for each new minute to reduce the risk of a silently missed partial update. Additional redraws occur at `display.refresh_seconds` (default 60), on page changes, provider updates and theme changes. Provider polling remains independent. Partial updates may be used for other redraws.
 
 ## 8. Single-file configuration and page model
 
@@ -232,7 +232,7 @@ Acceptance: after initial setup and authentication, reboot the Pi and verify tha
 - Run headless without a desktop session, compositor, or browser. Disable unused HDMI output and Bluetooth only when enabled in the single configuration file and confirmed unnecessary on this host.
 - Retain Wi-Fi, SSH, time synchronization, and USB display power. Do not enable USB autosuspend for the screen or any power-saving change that interrupts these functions.
 - Retain the operating system's supported dynamic CPU frequency scaling rather than forcing maximum performance or overclocking. Use scheduled waits rather than busy polling, reuse cached provider data, and avoid animations or per-second rendering.
-- Send the USB screen only what changed: skip a redraw whose pixels are identical to the last frame sent, and write only the changed rectangle with the Rev C partial-bitmap command (a clock tick is about 4% of the 1.5 MB full frame). Send a full frame after (re)connecting, when more than half the screen changed, and at least hourly so a lost partial write cannot persist.
+- Send a full frame at each minute change, after (re)connecting and when more than half the screen changed. For other redraws, skip identical pixels or send the changed rectangle using the Rev C partial-bitmap command. Minute full frames increase USB traffic but limit the lifetime of a missed partial update.
 - While the screen is open, send a Rev C status query whenever it has had no traffic for 4 seconds: after the handshake the screen reboots itself after about 10 seconds of silence, which would force a USB re-enumeration, reconnect, and full-frame resend on every refresh.
 - Use the brightness/night-brightness settings to reduce screen power without changing the sunrise/sunset theme policy.
 - Optional adaptive brightness (`display.adaptive_brightness`, default `false`): outside quiet hours, interpolate Open-Meteo's 15-minute `shortwave_radiation` forecast (fetched with the regular weather poll, no extra requests) at the current time and map it logarithmically from about 2 W/m² (`display.min_brightness`, default 45) to 300 W/m² (`display.brightness`), in 5% steps. Quiet hours always use `display.night_brightness`, and the refresh schedule is unchanged. Do not extrapolate: when the cached forecast does not cover the current time, use `display.brightness`.

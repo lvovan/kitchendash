@@ -10,7 +10,8 @@ display:
   height: 480
   # Serial port of the USB screen: AUTO (detect) or a device path such as /dev/ttyACM0.
   port: AUTO
-  # Seconds between full image redraws; positive integer, default 60 (aligned to the minute).
+  # Seconds between scheduled redraws; positive integer, default 60. The clock also
+  # redraws at every minute boundary even if this interval is longer.
   refresh_seconds: 60
   # Seconds each page stays visible when several pages are listed; positive integer, default 15.
   cycle_seconds: 15
@@ -67,7 +68,6 @@ polling:
   weather_seconds: 1800
   # Seconds between OneDrive photo folder fetches; positive integer, default 1800.
   photos_seconds: 1800
-
   # Seconds between indoor sensor reads from the DIRIGERA hub; at least 30, default 120.
   # Indoor readings are hidden after 3 failed reads in a row or when older than 3 intervals.
   indoor_seconds: 120
@@ -84,6 +84,7 @@ indoor:
   # Sensor name as shown in the IKEA Home smart app (case-insensitive). Default "" picks the
   # only sensor reporting CO2, or the only environment sensor.
   sensor: ""
+
 photos:
   # true (default) downloads OneDrive photos; false for calendar-only access.
   # Must be true when pages includes photos.

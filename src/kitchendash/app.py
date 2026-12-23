@@ -224,6 +224,7 @@ def _run(config: Config, *, output_only=False) -> bool:
     frame = None
     usb_error = False
     last_timestamp = None
+    last_minute = None
     try:
         while not stop.is_set():
             now = datetime.now(config.timezone)
@@ -247,9 +248,12 @@ def _run(config: Config, *, output_only=False) -> bool:
                 (s.updated, s.error, s.auth_required, s.failures) for s in states.values()
             )
             identity = (page, photo if page == "photos" else 0, theme, brightness, version)
+            minute = int(timestamp // 60)
+            clock_changed = minute != last_minute
             changed = (
                 timestamp >= refresh
                 or (last_timestamp is not None and timestamp < last_timestamp)
+                or clock_changed
                 or identity != previous
             )
             last_timestamp = timestamp
@@ -260,6 +264,7 @@ def _run(config: Config, *, output_only=False) -> bool:
                     atomic_write(config.state_dir / "last-frame.png", renderer.png(frame))
                 refresh = next_refresh(timestamp, config.display.refresh_seconds)
                 previous = identity
+                last_minute = minute
                 atomic_write(
                     config.state_dir / "runtime-status.json",
                     json.dumps(
@@ -280,7 +285,7 @@ def _run(config: Config, *, output_only=False) -> bool:
                 and mono >= retry
             ):
                 try:
-                    display.show(frame, brightness)
+                    display.show(frame, brightness, force_full=clock_changed)
                     if usb_error:
                         logger.info("USB display reconnected")
                     usb_error = False

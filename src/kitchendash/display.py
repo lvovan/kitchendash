@@ -85,8 +85,8 @@ class Display:
             self.close()
             raise
 
-    def show(self, image, brightness: int):
-        """Send only what changed: a full frame is ~1.5 MB over USB, a clock tick ~4% of it."""
+    def show(self, image, brightness: int, *, force_full: bool = False):
+        """Send a full frame when required, otherwise send only changed pixels."""
         try:
             if self.device is None:
                 self.device = BoundedRevC(self.config.display.port, 480, 800)
@@ -104,7 +104,7 @@ class Display:
                 self.sent = time.monotonic()
             now = time.monotonic()
             box = None
-            if self.shown is not None and now < self.full_at:
+            if not force_full and self.shown is not None and now < self.full_at:
                 box = ImageChops.difference(self.shown, image).getbbox()
                 if box is None:
                     return

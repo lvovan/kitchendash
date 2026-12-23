@@ -394,6 +394,17 @@ def test_display_sends_only_changed_region(config):
     assert device.DisplayPILImage.call_count == 4
 
 
+def test_display_forces_full_frame_even_when_pixels_are_unchanged(config):
+    device = Mock()
+    image = Image.new("RGB", (800, 480), "white")
+    with patch("kitchendash.display.BoundedRevC", return_value=device):
+        display = Display(config)
+        display.show(image, 80)
+        display.show(image.copy(), 80, force_full=True)
+    assert device.DisplayPILImage.call_count == 2
+    device.DisplayPILImage.assert_called_with(image)
+
+
 def _panel(device, previous, image, x=0, y=0):
     """Decode the rev C byte stream into a row-major 800x480 panel framebuffer."""
 
@@ -485,6 +496,54 @@ def test_service_sleeps_until_configured_refresh_instead_of_polling(config, inte
     assert delays == [interval, interval]
     assert renderer.return_value.render.call_count == 2
     assert display.return_value.show.call_count == 2
+    assert [call.kwargs["force_full"] for call in display.return_value.show.call_args_list] == [
+        True,
+        interval == 60,
+    ]
+
+
+def test_clock_refreshes_each_minute_even_with_longer_display_interval(config):
+    config = replace(config, display=DisplayConfig(refresh_seconds=3600))
+    clock = [datetime(2026, 12, 22, 12, 0, 10, tzinfo=config.timezone).timestamp()]
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock[0], tz)
+
+    stop = threading.Event()
+    state = State()
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        clock[0] += seconds
+        if len(waits) == 3:
+            stop.set()
+
+    state.changed = Mock()
+    state.changed.wait.side_effect = wait
+    with (
+        patch("kitchendash.app.Event", return_value=stop),
+        patch("kitchendash.app.State", return_value=state),
+        patch("kitchendash.app.datetime", ClockDateTime),
+        patch("kitchendash.app.time.time", side_effect=lambda: clock[0]),
+        patch("kitchendash.app.time.monotonic", side_effect=lambda: clock[0]),
+        patch("kitchendash.app.signal.signal"),
+        patch("kitchendash.app.Thread") as thread,
+        patch("kitchendash.app.atomic_write"),
+        patch("kitchendash.app.Renderer") as renderer,
+        patch("kitchendash.app.Display") as display,
+    ):
+        display.return_value.keepalive_in.return_value = None
+        _run(config)
+    rendered = [
+        call.args[0].strftime("%H:%M") for call in renderer.return_value.render.call_args_list
+    ]
+    assert rendered == ["12:00", "12:01", "12:02"]
+    assert waits == [50, 60, 60]
+    assert all(call.kwargs["force_full"] for call in display.return_value.show.call_args_list)
+    assert [call.kwargs["args"][2] for call in thread.call_args_list] == [1800]
 
 
 def test_service_redraws_immediately_after_clock_moves_backward(config):
